@@ -344,8 +344,21 @@ export async function startStudioServer({
 
       if (req.method === "GET" && pathname === "/api/telemetry/summary") {
         const cfg = store.getConfig();
-        const summary = await collectTelemetry({ brainDir, tokenPool: cfg.tokenPool });
+        const activeConvId = url.searchParams.get("convId") || cdpBridge?.getActiveConversationId?.() || "";
+        const summary = await collectTelemetry({ brainDir, tokenPool: cfg.tokenPool, activeConvId });
         return sendJson(res, 200, summary);
+      }
+
+      if (req.method === "POST" && pathname === "/api/telemetry/reset-window") {
+        if (!isAuthorized(req)) return sendJson(res, 401, { error: "Unauthorized" });
+        const updated = sanitizeConfigForClient(
+          await store.patchConfig({ tokenPool: { windowResetAtMs: Date.now() } })
+        );
+        const activeConvId = cdpBridge?.getActiveConversationId?.() || "";
+        const fresh = await collectTelemetry({ brainDir, tokenPool: updated.tokenPool, activeConvId });
+        broadcast("config:updated", updated);
+        await cdpBridge?.pushTelemetry?.(fresh);
+        return sendJson(res, 200, { ok: true, config: updated, telemetry: fresh });
       }
 
       if (req.method === "GET" && pathname === "/api/system/environment") {
@@ -690,16 +703,24 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   activePort = srv.port;
   cdpBridge.startPolling(2500);
 
+  let lastTelemetrySig = "";
   const telemetryTimer = setInterval(async () => {
     try {
-      latestTelemetry = await collectTelemetry({ brainDir, tokenPool: store.getConfig().tokenPool });
-      if (cdpBridge.isConnected()) {
+      const activeConvId = (await cdpBridge.refreshActiveConversationId?.()) || cdpBridge.getActiveConversationId?.() || "";
+      latestTelemetry = await collectTelemetry({
+        brainDir,
+        tokenPool: store.getConfig().tokenPool,
+        activeConvId
+      });
+      const sig = JSON.stringify(latestTelemetry.compact) + ":" + latestTelemetry.window5h.usedTokens + ":" + (latestTelemetry.activeConversationId || "");
+      if (cdpBridge.isConnected() && sig !== lastTelemetrySig) {
+        lastTelemetrySig = sig;
         await cdpBridge.pushTelemetry(latestTelemetry);
       }
     } catch {
       // Ignore transient telemetry read errors
     }
-  }, 8000);
+  }, 3000);
   telemetryTimer.unref?.();
 
   const shutdown = async () => {

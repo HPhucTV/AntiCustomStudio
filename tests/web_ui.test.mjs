@@ -35,6 +35,7 @@ test("Studio Dashboard HTML/CSS/JS uses relative paths, 13 sidebar items, and ze
 
   assert.ok(!css.includes(":has("));
   assert.ok(css.includes("@media (max-width: 720px)"));
+  assert.ok(css.includes("color: var(--acs-text) !important;"));
   assert.ok(css.includes("agy-composer-pill"));
   assert.ok(css.includes("agy-prism-action"));
   assert.ok(css.includes("lock-preview-stage"));

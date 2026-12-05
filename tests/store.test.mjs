@@ -17,7 +17,8 @@ test("store initializes defaults with prism-aurora, tokenPool, and U1-U8 profile
   assert.equal(cfg.schemaVersion, 1);
   assert.equal(cfg.activeProfileId, "U1");
   assert.equal(cfg.theme.id, "prism-aurora");
-  assert.equal(cfg.tokenPool.limit5hTokens, 10000000);
+  assert.equal(cfg.tokenPool.limit5hTokens, 50000000);
+  assert.equal(cfg.tokenPool.cacheReadWeight, 0.05);
   assert.equal(cfg.tokenPool.softGateEnabled, false);
   assert.equal(Object.keys(cfg.profiles).length, 8);
   assert.equal(cfg.profiles.U1.themeId, "prism-aurora");
@@ -85,6 +86,26 @@ test("store manages lockScreen/audio defaults and strips pinHash/pinSalt for cli
   assert.equal(replaced.theme.id, "cyber-neon");
   assert.equal(replaced.lockScreen.pinHash, "abc123");
   assert.equal(replaced.lockScreen.pinSalt, "salt456");
+
+  await fs.rm(dir, { recursive: true, force: true });
+});
+
+test("store migrates legacy 10M/0.1 tokenPool once while preserving custom limits", async () => {
+  const dir = await makeTempDir();
+  await fs.writeFile(
+    path.join(dir, "studio_config.json"),
+    JSON.stringify({ tokenPool: { limit5hTokens: 10000000, cacheReadWeight: 0.1 } }),
+    "utf8"
+  );
+  const migrated = await createStore(dir);
+  assert.equal(migrated.getConfig().tokenPool.limit5hTokens, 50000000);
+  assert.equal(migrated.getConfig().tokenPool.cacheReadWeight, 0.05);
+  assert.equal(migrated.getConfig().tokenPool.calibratedV2, true);
+
+  await migrated.patchConfig({ tokenPool: { limit5hTokens: 25000000, cacheReadWeight: 0.2 } });
+  const reloaded = await createStore(dir);
+  assert.equal(reloaded.getConfig().tokenPool.limit5hTokens, 25000000);
+  assert.equal(reloaded.getConfig().tokenPool.cacheReadWeight, 0.2);
 
   await fs.rm(dir, { recursive: true, force: true });
 });

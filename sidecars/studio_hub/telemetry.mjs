@@ -30,10 +30,18 @@ function parseTimestampMs(ts) {
   return Number.isFinite(ms) ? ms : null;
 }
 
+function formatResetDuration(minutes) {
+  const mins = Math.max(0, Math.round(Number(minutes) || 0));
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  if (h > 0 && m > 0) return `${h}h ${m}p`;
+  if (h > 0) return `${h}h`;
+  return `${m}p`;
+}
+
 export function parseTranscriptText(rawText, convId = "unknown") {
   const lines = String(rawText || "").split(/\r?\n/);
-  const modelTurns = [];
-  let prevStepMs = null;
+  const events = [];
 
   for (const line of lines) {
     const trimmed = line.trim();
@@ -44,28 +52,74 @@ export function parseTranscriptText(rawText, convId = "unknown") {
     } catch {
       continue;
     }
-
     const createdMs = parseTimestampMs(obj.created_at);
-    if (obj.source === "MODEL" && obj.status === "DONE") {
-      const inputTokens = Math.max(0, Number(obj.input_tokens) || 0);
-      const cacheReadTokens = Math.max(0, Number(obj.cache_read_tokens) || 0);
-      const outputTokens = Math.max(0, Number(obj.output_tokens) || 0);
-      const elapsedSec = createdMs !== null && prevStepMs !== null ? (createdMs - prevStepMs) / 1000 : null;
+    const inputTokens = Math.max(0, Number(obj.input_tokens) || 0);
+    const cacheReadTokens = Math.max(0, Number(obj.cache_read_tokens) || 0);
+    const outputTokens = Math.max(0, Number(obj.output_tokens) || 0);
+    events.push({
+      convId,
+      stepIndex: Number(obj.step_index) || 0,
+      source: String(obj.source || ""),
+      type: String(obj.type || ""),
+      status: String(obj.status || ""),
+      createdMs,
+      model: String(obj.model || ""),
+      inputTokens,
+      cacheReadTokens,
+      outputTokens
+    });
+  }
 
-      modelTurns.push({
-        convId,
-        stepIndex: Number(obj.step_index) || 0,
-        createdMs,
-        model: String(obj.model || ""),
-        inputTokens,
-        cacheReadTokens,
-        outputTokens,
-        elapsedSec
-      });
+  const modelTurns = [];
+  for (let i = 0; i < events.length; i++) {
+    const ev = events[i];
+    const totalTokens = ev.inputTokens + ev.cacheReadTokens + ev.outputTokens;
+    if (ev.source !== "MODEL" || ev.status !== "DONE" || totalTokens <= 0) {
+      continue;
     }
-    if (createdMs !== null) {
-      prevStepMs = createdMs;
+
+    let elapsedSec = null;
+    if (ev.createdMs !== null) {
+      let nextEv = null;
+      for (let j = i + 1; j < events.length; j++) {
+        if (events[j].createdMs !== null) {
+          nextEv = events[j];
+          break;
+        }
+      }
+      if (nextEv && nextEv.source === "MODEL") {
+        const nextSec = (nextEv.createdMs - ev.createdMs) / 1000;
+        if (nextSec >= 0.35 && nextSec <= 180) {
+          elapsedSec = nextSec;
+        }
+      }
+      if (elapsedSec === null) {
+        let prevEv = null;
+        for (let j = i - 1; j >= 0; j--) {
+          if (events[j].createdMs !== null) {
+            prevEv = events[j];
+            break;
+          }
+        }
+        if (prevEv) {
+          const prevSec = (ev.createdMs - prevEv.createdMs) / 1000;
+          if (prevSec > 0) {
+            elapsedSec = prevSec;
+          }
+        }
+      }
     }
+
+    modelTurns.push({
+      convId: ev.convId,
+      stepIndex: ev.stepIndex,
+      createdMs: ev.createdMs,
+      model: ev.model,
+      inputTokens: ev.inputTokens,
+      cacheReadTokens: ev.cacheReadTokens,
+      outputTokens: ev.outputTokens,
+      elapsedSec
+    });
   }
 
   return modelTurns;
@@ -94,16 +148,30 @@ export function computeDecodeSpeed(turns) {
   };
 }
 
+function takeRecentValidSpeedTurns(turns, limit) {
+  const valid = [];
+  for (let i = turns.length - 1; i >= 0 && valid.length < limit; i--) {
+    const t = turns[i];
+    if (t.elapsedSec === null || t.outputTokens < 50 || t.elapsedSec < 0.35 || t.elapsedSec > 180) continue;
+    const speed = t.outputTokens / t.elapsedSec;
+    if (speed > 800 || !Number.isFinite(speed)) continue;
+    valid.push(t);
+  }
+  return valid;
+}
+
 export async function collectTelemetry({
   brainDir = getDefaultBrainDir(),
   tokenPool = {},
+  activeConvId: requestedConvId = "",
   nowMs = Date.now(),
   maxFiles = 40
 } = {}) {
-  const limit5hTokens = Math.max(10000, Number(tokenPool.limit5hTokens ?? 10000000));
-  const cacheReadWeight = Math.min(1, Math.max(0, Number(tokenPool.cacheReadWeight ?? 0.1)));
+  const limit5hTokens = Math.max(10000, Number(tokenPool.limit5hTokens ?? 50000000));
+  const cacheReadWeight = Math.min(1, Math.max(0, Number(tokenPool.cacheReadWeight ?? 0.05)));
   const contextWindowOverride = Math.max(0, Number(tokenPool.contextWindowOverride ?? 0));
   const warnRemainingPct = Math.min(99, Math.max(1, Number(tokenPool.warnRemainingPct ?? 20)));
+  const windowResetAtMs = Math.max(0, Number(tokenPool.windowResetAtMs ?? 0));
 
   let entries = [];
   try {
@@ -127,18 +195,20 @@ export async function collectTelemetry({
   entries.sort((a, b) => b.mtimeMs - a.mtimeMs);
   entries = entries.slice(0, maxFiles);
 
-  const allTurns5h = [];
-  let activeConvId = entries[0]?.convId || null;
+  const requestedIdx = requestedConvId ? entries.findIndex((e) => e.convId === requestedConvId) : -1;
+  const activeIdx = requestedIdx >= 0 ? requestedIdx : 0;
+  const activeConvId = entries[activeIdx]?.convId || null;
   let activeConvTurns = [];
+  const allTurns5h = [];
 
-  const windowStartMs = nowMs - FIVE_HOURS_MS;
+  const windowStartMs = Math.max(nowMs - FIVE_HOURS_MS, windowResetAtMs);
 
   for (let i = 0; i < entries.length; i++) {
     const entry = entries[i];
     try {
       const raw = await fs.readFile(entry.path, "utf8");
       const turns = parseTranscriptText(raw, entry.convId);
-      if (i === 0) activeConvTurns = turns;
+      if (i === activeIdx) activeConvTurns = turns;
       for (const t of turns) {
         if (t.createdMs !== null && t.createdMs >= windowStartMs && t.createdMs <= nowMs + 60000) {
           allTurns5h.push(t);
@@ -177,7 +247,6 @@ export async function collectTelemetry({
 
   const status = remainingPct <= 5 ? "critical" : remainingPct <= warnRemainingPct ? "warning" : "healthy";
 
-  // Active conversation cache hit & context fill (fallback to 5h turns if active has no model turns)
   const cacheSourceTurns = activeConvTurns.length > 0 ? activeConvTurns : allTurns5h;
   let convInput = 0;
   let convCache = 0;
@@ -206,7 +275,24 @@ export async function collectTelemetry({
     ? Number(Math.min(100, (contextUsedTokens / contextLimitTokens) * 100).toFixed(1))
     : 0;
 
-  const decodeSpeed = computeDecodeSpeed(allTurns5h.length > 0 ? allTurns5h : activeConvTurns);
+  const activeRecentTurns = takeRecentValidSpeedTurns(activeConvTurns, 8);
+  const fallbackRecentTurns = takeRecentValidSpeedTurns(allTurns5h, 12);
+  const decodeSpeed = computeDecodeSpeed(activeRecentTurns.length > 0 ? activeRecentTurns : fallbackRecentTurns);
+  const avg5hSpeed = computeDecodeSpeed(allTurns5h);
+
+  const lastTurnSpeed = latestTurn && latestTurn.elapsedSec && latestTurn.elapsedSec >= 0.35 && latestTurn.outputTokens >= 10
+    ? Number((latestTurn.outputTokens / latestTurn.elapsedSec).toFixed(1))
+    : null;
+  const lastTurn = latestTurn
+    ? {
+        inputTokens: latestTurn.inputTokens,
+        cacheReadTokens: latestTurn.cacheReadTokens,
+        outputTokens: latestTurn.outputTokens,
+        elapsedSec: latestTurn.elapsedSec !== null ? Number(latestTurn.elapsedSec.toFixed(2)) : null,
+        tokPerSec: lastTurnSpeed,
+        model: latestTurn.model || ""
+      }
+    : null;
 
   const summary = {
     window5h: {
@@ -215,12 +301,17 @@ export async function collectTelemetry({
       rawInputTokens,
       rawCacheReadTokens,
       rawOutputTokens,
+      turnCount: allTurns5h.length,
       remainingPct,
       resetInMinutes,
+      resetLabel: formatResetDuration(resetInMinutes),
+      windowResetAtMs,
       emaTokensPerHour,
       status
     },
     decodeSpeed,
+    avg5hSpeed,
+    lastTurn,
     cache: {
       hitPct: cacheHitPct,
       cacheReadTokens: convCache,

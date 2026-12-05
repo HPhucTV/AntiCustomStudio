@@ -9,8 +9,8 @@
   --acs-border: rgba(255, 255, 255, 0.10);
   --acs-accent: #60A5FA;
   --acs-accent-strong: #3B82F6;
-  --acs-text: #ECEFF4;
-  --acs-muted: #94A3B8;
+  --acs-text: #F1F5F9;
+  --acs-muted: #A5B4CC;
   --acs-aurora-left: rgba(217, 119, 6, 0.28);
   --acs-aurora-center: rgba(20, 184, 166, 0.22);
   --acs-aurora-right: rgba(124, 58, 237, 0.30);
@@ -23,13 +23,35 @@
 }
 
 * { box-sizing: border-box; }
-body {
-  margin: 0;
+html, body {
+  margin: 0 !important;
+  padding: 0 !important;
   font-family: var(--acs-font);
-  background: var(--acs-bg);
-  color: var(--acs-text);
+  background: var(--acs-bg) !important;
+  color: var(--acs-text) !important;
   overflow-x: hidden;
   font-size: 13px;
+}
+
+.studio-shell, .sidebar, .workspace, .view-container, .card, .cdp-banner,
+.section-header, h1, h2, h3, strong, b, label, p, span, pre, code {
+  color: var(--acs-text);
+}
+.muted { color: var(--acs-muted) !important; }
+.btn { color: #ffffff !important; }
+.btn-ghost { color: var(--acs-text) !important; }
+.status-pill { color: var(--acs-text) !important; }
+.status-pill.ok { color: #6ee7b7 !important; }
+.status-ok { color: #34d399 !important; }
+.status-bad { color: #f87171 !important; }
+.badge { color: var(--acs-accent) !important; }
+
+input, select, textarea {
+  color: var(--acs-text) !important;
+}
+input::placeholder, textarea::placeholder {
+  color: var(--acs-muted);
+  opacity: 0.85;
 }
 
 .studio-shell {

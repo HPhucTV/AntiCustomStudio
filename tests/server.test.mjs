@@ -214,6 +214,16 @@ test("server enforces Bearer token, Origin guard, Range 206, and telemetry API",
       body: JSON.stringify({ dryRun: true })
     })).json();
     assert.equal(cdpEnableOk.dryRun, true);
+
+    const resetUnauth = await fetch(`${base}/api/telemetry/reset-window`, { method: "POST" });
+    assert.equal(resetUnauth.status, 401);
+
+    const resetOk = await (await fetch(`${base}/api/telemetry/reset-window`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${srv.sessionToken}` }
+    })).json();
+    assert.equal(resetOk.ok, true);
+    assert.ok(resetOk.config.tokenPool.windowResetAtMs > 0);
   } finally {
     await srv.close();
     await fs.rm(dir, { recursive: true, force: true });

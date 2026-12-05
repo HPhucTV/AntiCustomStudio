@@ -105,3 +105,54 @@ test("evaluateBudgetHook returns {} when disabled and warns when threshold breac
   await fs.rm(dataDir, { recursive: true, force: true });
   await fs.rm(brainDir, { recursive: true, force: true });
 });
+
+test("collectTelemetry measures next-step MODEL duration, filters empty GENERIC steps, tracks activeConvId, and supports windowResetAtMs", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "acs-tel-v2-"));
+  const convADir = path.join(root, "conv-aaa", ".system_generated", "logs");
+  const convBDir = path.join(root, "conv-bbb", ".system_generated", "logs");
+  await fs.mkdir(convADir, { recursive: true });
+  await fs.mkdir(convBDir, { recursive: true });
+
+  const now = Date.parse("2026-12-05T14:30:00Z");
+  await fs.writeFile(
+    path.join(convADir, "transcript.jsonl"),
+    [
+      JSON.stringify({ step_index: 1, source: "USER", status: "DONE", created_at: "2026-12-05T14:20:00Z" }),
+      JSON.stringify({ step_index: 2, source: "MODEL", type: "PLANNER_RESPONSE", status: "DONE", created_at: "2026-12-05T14:20:01Z", model: "gemini-4-neon-xhigh", input_tokens: 10000, cache_read_tokens: 90000, output_tokens: 600 }),
+      JSON.stringify({ step_index: 3, source: "MODEL", type: "GENERIC", status: "DONE", created_at: "2026-12-05T14:20:05Z" })
+    ].join("\n"),
+    "utf8"
+  );
+  await fs.writeFile(
+    path.join(convBDir, "transcript.jsonl"),
+    [
+      JSON.stringify({ step_index: 1, source: "USER", status: "DONE", created_at: "2026-12-05T14:25:00Z" }),
+      JSON.stringify({ step_index: 2, source: "MODEL", type: "PLANNER_RESPONSE", status: "DONE", created_at: "2026-12-05T14:25:01Z", model: "claude-4-sonnet", input_tokens: 5000, cache_read_tokens: 45000, output_tokens: 400 }),
+      JSON.stringify({ step_index: 3, source: "MODEL", type: "GENERIC", status: "DONE", created_at: "2026-12-05T14:25:05Z" })
+    ].join("\n"),
+    "utf8"
+  );
+
+  const targeted = await collectTelemetry({
+    brainDir: root,
+    activeConvId: "conv-aaa",
+    tokenPool: { limit5hTokens: 50000000, cacheReadWeight: 0.05 },
+    nowMs: now
+  });
+  assert.equal(targeted.activeConversationId, "conv-aaa");
+  assert.equal(targeted.context.model, "gemini-4-neon-xhigh");
+  // Next MODEL GENERIC step is +4.0s after step 2 -> 600 / 4.0 = 150.0 tok/s
+  assert.equal(targeted.decodeSpeed.tokPerSec, 150.0);
+  assert.equal(targeted.window5h.turnCount, 2);
+
+  const resetSummary = await collectTelemetry({
+    brainDir: root,
+    activeConvId: "conv-aaa",
+    tokenPool: { limit5hTokens: 50000000, cacheReadWeight: 0.05, windowResetAtMs: now - 1000 },
+    nowMs: now
+  });
+  assert.equal(resetSummary.window5h.usedTokens, 0);
+  assert.equal(resetSummary.window5h.remainingPct, 100);
+
+  await fs.rm(root, { recursive: true, force: true });
+});

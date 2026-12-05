@@ -59,11 +59,12 @@
       { id: "none", name: "Tắt hiệu ứng" }
     ],
     tokenPool: {
-      limit5hTokens: 2000000,
-      cacheReadWeight: 0.25,
-      warnRemainingPct: 15,
-      softGateEnabled: true,
-      softGateMode: "warn"
+      limit5hTokens: 50000000,
+      cacheReadWeight: 0.05,
+      warnRemainingPct: 20,
+      softGateEnabled: false,
+      softGateMode: "warn",
+      windowResetAtMs: 0
     },
     media: { activeId: null, lockScreenId: null },
     lockScreen: {
@@ -215,13 +216,14 @@
     var slot = document.getElementById("cdpBannerSlot");
     if (!slot) return;
     if (cdpStatus && cdpStatus.connected) {
+      var isModalMode = searchParams.get("mode") === "modal";
       slot.innerHTML =
         '<div class="cdp-banner connected">' +
           '<div class="section-header">' +
             '<span><strong style="color:#6ee7b7">✓ Đang phủ Prism Aurora &amp; Thanh Token</strong> trên ' +
             (cdpStatus.attachedCount || 1) + ' cửa sổ Antigravity</span>' +
             '<div class="cdp-banner-actions">' +
-              '<button type="button" class="btn" id="openBigStudioBtn">✨ Mở Studio lớn</button>' +
+              (isModalMode ? "" : '<button type="button" class="btn" id="openBigStudioBtn">✨ Mở Studio lớn</button>') +
               '<button type="button" class="btn-ghost" id="quickLockBtn">🔒 Khóa ngay</button>' +
             "</div>" +
           "</div>" +
@@ -317,6 +319,12 @@
     root.style.setProperty("--acs-code-dust-opacity", String(state.theme?.codeDustOpacity ?? 0.045));
     var blurVal = state.theme?.surfaceMode === "pure-solid" ? 0 : (state.theme?.blurPx ?? 16);
     root.style.setProperty("--acs-blur", blurVal + "px");
+    root.style.setProperty("--background", t.bg);
+    root.style.setProperty("--foreground", t.text);
+    if (document.body) {
+      document.body.style.color = t.text;
+      document.body.style.background = t.bg;
+    }
   }
 
   function renderAntigravityMockPreview() {
@@ -462,27 +470,66 @@
 
   function renderOverviewTelemetryView(container) {
     var t = telemetry;
-    var w = (t && t.window5h) || { remainingPct: 100, usedTokens: 0, limitTokens: 2000000, resetInMinutes: 300, emaTokensPerHour: 0, status: "healthy" };
-    var pool = state.tokenPool;
+    var w = (t && t.window5h) || { remainingPct: 100, usedTokens: 0, limitTokens: 50000000, resetInMinutes: 300, resetLabel: "5h", turnCount: 0, emaTokensPerHour: 0, status: "healthy" };
+    var pool = state.tokenPool || DEFAULT_FALLBACK_STATE.tokenPool;
+    var lt = t && t.lastTurn;
+    var presets = [
+      { label: "Nhẹ 25M", value: 25000000 },
+      { label: "Tiêu chuẩn 50M", value: 50000000 },
+      { label: "Pro 100M", value: 100000000 },
+      { label: "Ultra 250M", value: 250000000 }
+    ];
 
     container.innerHTML =
-      '<div class="section-header"><div><h2>Tổng quan &amp; Pool Token 5h Cá nhân</h2><span class="muted">Đọc từ transcript.jsonl cục bộ (Quét ' + (t?.scannedFiles ?? 0) + ' phiên)</span></div><button type="button" class="btn" id="refreshTelemetryBtn">Làm mới</button></div>' +
+      '<div class="section-header"><div><h2>Tổng quan &amp; Pool Token 5h Cá nhân</h2><span class="muted">Đọc từ transcript.jsonl cục bộ (Quét ' + (t?.scannedFiles ?? 0) + " phiên • " + (w.turnCount ?? 0) + ' lượt gọi trong 5h)</span></div>' +
+      '<div class="pill-row"><button type="button" class="btn-ghost" id="reset5hWindowBtn">↻ Đặt lại mốc 5h về 100%</button><button type="button" class="btn" id="refreshTelemetryBtn">Làm mới</button></div></div>' +
       renderAntigravityMockPreview() +
       '<div class="card-grid">' +
-        '<div class="card"><span class="muted">Pool Token 5h còn lại</span><strong style="font-size:22px">' + w.remainingPct + '%</strong><div class="progress-track"><div class="progress-fill" style="width:' + w.remainingPct + '%"></div></div><small class="muted">' + w.usedTokens.toLocaleString("en-US") + " / " + w.limitTokens.toLocaleString("en-US") + " • Hồi ~" + w.resetInMinutes + "p</small></div>" +
-        '<div class="card"><span class="muted">Tốc độ Decode thuần</span><strong style="font-size:22px">' + escapeHtml(t?.compact?.speedLabel || "— tok/s") + '</strong><small class="muted">' + (t?.decodeSpeed?.validSamples ?? 0) + " mẫu hợp lệ</small></div>" +
+        '<div class="card"><span class="muted">Pool Token 5h còn lại</span><strong style="font-size:22px">' + w.remainingPct + '%</strong><div class="progress-track"><div class="progress-fill" style="width:' + w.remainingPct + '%"></div></div><small class="muted">' + w.usedTokens.toLocaleString("en-US") + " / " + w.limitTokens.toLocaleString("en-US") + " • Hồi ~" + escapeHtml(w.resetLabel || (w.resetInMinutes + "p")) + "</small></div>" +
+        '<div class="card"><span class="muted">Tốc độ Decode gần đây</span><strong style="font-size:22px">' + escapeHtml(t?.compact?.speedLabel || "— tok/s") + '</strong><small class="muted">' + (t?.decodeSpeed?.validSamples ?? 0) + " mẫu gần nhất" + (t?.avg5hSpeed?.tokPerSec ? (" • TB 5h: " + t.avg5hSpeed.tokPerSec.toFixed(1) + " tok/s") : "") + "</small></div>" +
         '<div class="card"><span class="muted">Tỉ lệ Cache Hit</span><strong style="font-size:22px">' + (t?.cache?.hitPct ?? 0) + '%</strong><small class="muted">' + (t?.cache?.cacheReadTokens ?? 0).toLocaleString("en-US") + " cached tokens</small></div>" +
         '<div class="card"><span class="muted">Context (' + escapeHtml(t?.context?.modelLabel || "Model") + ')</span><strong style="font-size:22px">' + (t?.context?.fillPct ?? 0) + '%</strong><small class="muted">' + (t?.context?.usedTokens ?? 0).toLocaleString("en-US") + " / " + (t?.context?.limitTokens ?? 1000000).toLocaleString("en-US") + "</small></div>" +
       "</div>" +
+      '<div class="card">' +
+        '<strong>Phiên đang mở &amp; Lượt gần nhất</strong>' +
+        '<div class="kv-grid">' +
+          '<div class="kv-row"><span class="muted">Conversation ID</span><span class="mono">' + escapeHtml(t?.activeConversationId || "—") + "</span></div>" +
+          '<div class="kv-row"><span class="muted">Input / Cache Read (5h)</span><span class="mono">' + (w.rawInputTokens ?? 0).toLocaleString("en-US") + " / " + (w.rawCacheReadTokens ?? 0).toLocaleString("en-US") + "</span></div>" +
+          '<div class="kv-row"><span class="muted">Output lượt cuối</span><span class="mono">' + (lt ? (lt.outputTokens.toLocaleString("en-US") + " tok" + (lt.elapsedSec ? (" / " + lt.elapsedSec + "s") : "")) : "—") + "</span></div>" +
+          '<div class="kv-row"><span class="muted">Tốc độ lượt cuối</span><span class="mono">' + (lt && lt.tokPerSec ? (lt.tokPerSec + " tok/s") : "—") + "</span></div>" +
+        "</div>" +
+      "</div>" +
+      '<div class="card">' +
+        '<strong>Mức Pool 5h gợi ý (1-click)</strong>' +
+        '<div class="pill-row">' +
+        presets.map(function (p) {
+          return '<button type="button" class="pill-btn ' + (Number(pool.limit5hTokens) === p.value ? "active" : "") + '" data-pool-preset="' + p.value + '">' + escapeHtml(p.label) + "</button>";
+        }).join("") +
+        "</div>" +
+      "</div>" +
       '<div class="card controls-grid">' +
-        '<label class="field"><span>Hạn mức Pool 5h (tokens)</span><input type="number" id="limit5hInput" min="10000" step="50000" value="' + pool.limit5hTokens + '" /></label>' +
-        '<label class="field"><span>Trọng số Cache Read (0 – 1)</span><input type="number" id="cacheWeightInput" min="0" max="1" step="0.05" value="' + pool.cacheReadWeight + '" /></label>' +
+        '<label class="field"><span>Hạn mức Pool 5h (tokens)</span><input type="number" id="limit5hInput" min="10000" step="1000000" value="' + pool.limit5hTokens + '" /></label>' +
+        '<label class="field"><span>Trọng số Cache Read (0 – 1)</span><input type="number" id="cacheWeightInput" min="0" max="1" step="0.01" value="' + pool.cacheReadWeight + '" /></label>' +
         '<label class="field"><span>Ngưỡng cảnh báo (%)</span><input type="number" id="warnPctInput" min="1" max="90" value="' + pool.warnRemainingPct + '" /></label>' +
         '<label class="field"><span>Phanh mềm PreInvocation Hook</span><select id="softGateSelect"><option value="off" ' + (!pool.softGateEnabled ? "selected" : "") + '>Tắt</option><option value="warn" ' + (pool.softGateEnabled && pool.softGateMode === "warn" ? "selected" : "") + '>Nhắc /compact</option><option value="block" ' + (pool.softGateEnabled && pool.softGateMode === "block" ? "selected" : "") + '>Chặn khi về 0%</option></select></label>' +
         '<div style="display:flex;align-items:flex-end;"><button type="button" class="btn" id="savePoolBtn">Lưu cấu hình Pool</button></div>' +
       "</div>";
 
     document.getElementById("refreshTelemetryBtn").onclick = function () { void refresh(); };
+    document.getElementById("reset5hWindowBtn").onclick = async function () {
+      await api("./api/telemetry/reset-window", { method: "POST" });
+      await refresh();
+    };
+    container.querySelectorAll("[data-pool-preset]").forEach(function (btn) {
+      btn.onclick = async function () {
+        await api("./api/config", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ tokenPool: { limit5hTokens: Number(btn.dataset.poolPreset), calibratedV2: true } })
+        });
+        await refresh();
+      };
+    });
     document.getElementById("savePoolBtn").onclick = async function () {
       var gate = document.getElementById("softGateSelect").value;
       await api("./api/config", {
@@ -494,7 +541,8 @@
             cacheReadWeight: Number(document.getElementById("cacheWeightInput").value),
             warnRemainingPct: Number(document.getElementById("warnPctInput").value),
             softGateEnabled: gate !== "off",
-            softGateMode: gate === "block" ? "block" : "warn"
+            softGateMode: gate === "block" ? "block" : "warn",
+            calibratedV2: true
           }
         })
       });
@@ -1460,6 +1508,12 @@
     showErrorBanner("Lỗi xử lý: " + msg);
   });
 
+  window.addEventListener("message", function (ev) {
+    if (ev.data && ev.data.type === "theme-change") {
+      setTimeout(applyStudioPreviewVariables, 10);
+    }
+  });
+
   render();
   void refresh();
 
@@ -1473,6 +1527,31 @@
     }
   }
 
+  function updateLiveTelemetryChrome() {
+    if (telemetry && telemetry.compact) {
+      var c = telemetry.compact;
+      var mini = document.getElementById("liveTokenMini");
+      if (mini) mini.textContent = c.poolLabel + " · " + c.speedLabel + " · " + c.cacheLabel + " · " + c.contextLabel;
+      var strip = document.getElementById("previewTokenStrip");
+      if (strip) {
+        var ctxPct = telemetry.context?.fillPct ?? 0;
+        strip.innerHTML =
+          "<span>" + escapeHtml(c.poolLabel) + "</span>" +
+          '<span class="agy-token-sep">·</span>' +
+          "<span>" + escapeHtml(c.speedLabel) + "</span>" +
+          '<span class="agy-token-sep">·</span>' +
+          "<span>" + escapeHtml(c.cacheLabel) + "</span>" +
+          '<span class="agy-token-sep">·</span>' +
+          '<span class="agy-radial-ctx">' + buildRadialContextSvg(ctxPct) + "<span>" + escapeHtml(c.contextLabel) + "</span></span>";
+      }
+    }
+    var cdpBadge = document.getElementById("cdpBadge");
+    if (cdpBadge) {
+      cdpBadge.textContent = cdpStatus.connected ? "CDP Đã kết nối" : "Chế độ Aux Pane";
+      cdpBadge.classList.toggle("ok", Boolean(cdpStatus.connected));
+    }
+  }
+
   setInterval(async function () {
     try {
       var settled = await Promise.allSettled([
@@ -1481,9 +1560,13 @@
       ]);
       if (settled[0].status === "fulfilled") telemetry = settled[0].value;
       if (settled[1].status === "fulfilled") cdpStatus = settled[1].value;
-      render();
+      updateLiveTelemetryChrome();
+      var tag = document.activeElement ? document.activeElement.tagName : "";
+      if (activeView === "overview" && tag !== "INPUT" && tag !== "SELECT" && tag !== "TEXTAREA") {
+        renderOverviewTelemetryView(document.getElementById("viewContainer"));
+      }
     } catch {
       // Ignore transient poll errors
     }
-  }, 10000);
+  }, 4000);
 })();

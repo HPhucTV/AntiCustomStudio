@@ -244,7 +244,14 @@ function pageRuntimeBootstrap(owner, hash, bindingName, initialState) {
       cacheLabel: "Cache 0.0%",
       contextLabel: "0%"
     };
-    const ctxPct = t.context?.fillPct ?? 0;
+    var ctxPct = t.context?.fillPct ?? 0;
+    var win = t.window5h || {};
+    var tipLines = [
+      "AntiCustom Studio — Bấm để mở Studio",
+      "Model: " + (t.context?.modelLabel || "—") + " • Context: " + (t.context?.usedTokens || 0).toLocaleString("en-US") + " / " + (t.context?.limitTokens || 1000000).toLocaleString("en-US") + " (" + Math.round(ctxPct) + "%)",
+      "Pool 5h: còn " + (win.remainingPct ?? 100) + "% (" + (win.usedTokens || 0).toLocaleString("en-US") + " / " + (win.limitTokens || 50000000).toLocaleString("en-US") + ") • hồi " + (win.resetLabel || "5h"),
+      "Tốc độ gần đây: " + (c.speedLabel || "— tok/s") + " • Cache Hit: " + (t.cache?.hitPct ?? 0) + "%"
+    ];
 
     const shadow = tokenHost.shadowRoot;
     shadow.innerHTML = `
@@ -262,7 +269,7 @@ function pageRuntimeBootstrap(owner, hash, bindingName, initialState) {
         .sep { opacity:0.42; }
         .ctx { display:inline-flex;align-items:center;gap:4px; }
       </style>
-      <button type="button" class="strip" title="Mở AntiCustom Studio">
+      <button type="button" class="strip" title="${esc(tipLines.join("\n"))}">
         <span>${esc(c.poolLabel)}</span>
         <span class="sep">·</span>
         <span>${esc(c.speedLabel)}</span>
@@ -301,7 +308,7 @@ function pageRuntimeBootstrap(owner, hash, bindingName, initialState) {
           font-family:'Segoe UI',system-ui,sans-serif;color:#ECEFF4;
         }
         .dialog {
-          width:min(1080px,94vw);height:min(740px,88vh);border-radius:16px;overflow:hidden;
+          width:min(1140px,95vw);height:min(740px,88vh);border-radius:16px;overflow:hidden;
           background:#0D1119;border:1px solid rgba(96,165,250,0.30);
           box-shadow:0 28px 80px rgba(0,0,0,0.72),0 0 36px rgba(56,189,248,0.14);
           display:flex;flex-direction:column;
@@ -336,6 +343,7 @@ function pageRuntimeBootstrap(owner, hash, bindingName, initialState) {
     shadow.getElementById("acsBackdrop")?.addEventListener("click", (ev) => {
       if (ev.target?.id === "acsBackdrop") closeStudioModal();
     });
+    return true;
   }
 
   function closeLockOverlay() {
@@ -470,6 +478,7 @@ function pageRuntimeBootstrap(owner, hash, bindingName, initialState) {
     shadow.getElementById("acsPinInput")?.addEventListener("keydown", (ev) => {
       if (ev.key === "Enter") tryUnlock();
     });
+    return true;
   }
 
   function applyI18nPass() {
@@ -553,9 +562,16 @@ function pageRuntimeBootstrap(owner, hash, bindingName, initialState) {
 
   applyState(initialState);
 
+  function readConversationId() {
+    const view = document.querySelector('[data-testid="conversation-view"][data-cascade-id]');
+    const id = view?.getAttribute("data-cascade-id") || location.pathname.match(/\/c\/([0-9a-f-]{36})/i)?.[1] || "";
+    return /^[0-9a-f-]{36}$/i.test(id) ? id : "";
+  }
+
   const runtimeApi = {
     owner,
     hash,
+    readConversationId,
     applyState,
     openStudioModal,
     openLockOverlay,
@@ -615,6 +631,7 @@ export function createCdpBridge({
   let lastError = "";
   let resolvedPort = Number(port) || 0;
   let portFileFound = false;
+  let activeConvId = "";
   let pollTimer = null;
   let stopped = false;
   let tickBusy = false;
@@ -819,7 +836,11 @@ export function createCdpBridge({
           const entry = sockets.get(target.id) || (await connectTarget(target, activePort));
           if (!entry || !entry.contextId) continue;
           const installed = await evaluateOnEntry(entry, bundle.code);
-          if (installed) attached++;
+          if (installed) {
+            attached++;
+            const cid = await evaluateOnEntry(entry, "globalThis.__acsStudioRuntime?.readConversationId() || ''");
+            if (typeof cid === "string" && cid) activeConvId = cid;
+          }
         } catch (err) {
           lastError = err?.message || "Attach error";
         }
@@ -862,6 +883,20 @@ export function createCdpBridge({
         portFileFound,
         lastError
       };
+    },
+    getActiveConversationId() {
+      return activeConvId;
+    },
+    async refreshActiveConversationId() {
+      for (const entry of sockets.values()) {
+        if (!entry.contextId) continue;
+        const cid = await evaluateOnEntry(entry, "globalThis.__acsStudioRuntime?.readConversationId() || ''");
+        if (typeof cid === "string" && cid) {
+          activeConvId = cid;
+          return cid;
+        }
+      }
+      return activeConvId;
     },
     attachIfAvailable,
     startPolling(intervalMs = 2500) {

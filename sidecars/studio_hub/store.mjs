@@ -43,13 +43,15 @@ export function createDefaultConfig() {
       pauseWhenHidden: true
     },
     tokenPool: {
-      limit5hTokens: 10000000,
-      cacheReadWeight: 0.1,
+      limit5hTokens: 50000000,
+      cacheReadWeight: 0.05,
       contextWindowOverride: 0,
       warnRemainingPct: 20,
       softGateEnabled: false,
       softGateMode: "warn",
-      showInlineBar: true
+      showInlineBar: true,
+      windowResetAtMs: 0,
+      calibratedV2: true
     },
     lockScreen: {
       enabled: true,
@@ -139,6 +141,16 @@ export async function createStore(dataDir) {
     const raw = await fs.readFile(configPath, "utf8");
     const parsed = JSON.parse(raw);
     config = deepMerge(config, parsed);
+    if (
+      !parsed?.tokenPool?.calibratedV2
+      && parsed?.tokenPool?.limit5hTokens === 10000000
+      && parsed?.tokenPool?.cacheReadWeight === 0.1
+    ) {
+      config.tokenPool.limit5hTokens = 50000000;
+      config.tokenPool.cacheReadWeight = 0.05;
+      config.tokenPool.calibratedV2 = true;
+      await writeAtomicJson(configPath, config);
+    }
   } catch (err) {
     if (err.code !== "ENOENT") {
       try {
