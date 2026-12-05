@@ -182,6 +182,38 @@ test("server enforces Bearer token, Origin guard, Range 206, and telemetry API",
 
     const listBak = await (await fetch(`${base}/api/backup/list`)).json();
     assert.equal(listBak.snapshots.length, 1);
+
+    // Sidecar gateway CORS, preload.js, _sidecar/info, token injection, and CDP endpoints
+    const optRes = await fetch(`${base}/api/config`, {
+      method: "OPTIONS",
+      headers: { Origin: "plugin://anti-custom-studio" }
+    });
+    assert.equal(optRes.status, 204);
+    assert.equal(optRes.headers.get("access-control-allow-origin"), "plugin://anti-custom-studio");
+
+    const preloadRes = await fetch(`${base}/preload.js`);
+    assert.equal(preloadRes.status, 200);
+    assert.ok((await preloadRes.text()).includes("window.sidecar"));
+
+    const sidecarInfo = await (await fetch(`${base}/_sidecar/info`)).json();
+    assert.ok(Array.isArray(sidecarInfo.views));
+
+    const htmlToken = await (await fetch(`${base}/?token=abc123`)).text();
+    assert.ok(htmlToken.includes("./styles.css?token=abc123"));
+    assert.ok(htmlToken.includes("./app.js?token=abc123"));
+
+    const cdpStat = await (await fetch(`${base}/api/cdp/status`)).json();
+    assert.equal(cdpStat.connected, false);
+
+    const cdpEnableUnauth = await fetch(`${base}/api/cdp/enable`, { method: "POST" });
+    assert.equal(cdpEnableUnauth.status, 401);
+
+    const cdpEnableOk = await (await fetch(`${base}/api/cdp/enable`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${srv.sessionToken}` },
+      body: JSON.stringify({ dryRun: true })
+    })).json();
+    assert.equal(cdpEnableOk.dryRun, true);
   } finally {
     await srv.close();
     await fs.rm(dir, { recursive: true, force: true });

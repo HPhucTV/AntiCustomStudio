@@ -53,6 +53,9 @@ export async function createMediaManager(dataDir) {
     async listMedia() {
       return structuredClone(items);
     },
+    listMediaSync() {
+      return structuredClone(items);
+    },
     async saveUpload(originalName, buffer) {
       const ext = path.extname(String(originalName || "")).toLowerCase();
       const meta = MIME_MAP[ext];

@@ -2,7 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { isAntigravityUiTarget } from "../sidecars/studio_hub/cdp_bridge.mjs";
+import { isAntigravityUiTarget, resolveDevToolsPortCandidates, buildPageRuntimeScript } from "../sidecars/studio_hub/cdp_bridge.mjs";
+import { buildAntigravityHostCss } from "../sidecars/studio_hub/themes.mjs";
+import { enableCdpAndRestart } from "../sidecars/studio_hub/cdp_launcher.mjs";
 import { buildRadialSvg, renderTokenStripHtml } from "../runtime/token_bar.js";
 import { renderBootHudHtml, renderLockScreenHtml } from "../runtime/lockscreen.js";
 
@@ -59,4 +61,26 @@ test("runtime/lockscreen.js renders Boot HUD, all 8 layouts with XSS escaping, a
     assert.ok(html.includes("19:36:35"));
     assert.ok(html.includes("Đăng nhập &amp; Mở khóa"));
   }
+});
+
+test("buildAntigravityHostCss, resolveDevToolsPortCandidates, buildPageRuntimeScript, and dryRun launcher", async () => {
+  const hostCss = buildAntigravityHostCss({ id: "prism-aurora", surfaceMode: "liquid-glass" });
+  assert.ok(hostCss.includes("--background"));
+  assert.ok(hostCss.includes(".surface-composer-card"));
+  assert.ok(hostCss.includes('[data-testid="user-message-bubble"]'));
+  assert.ok(!hostCss.includes(":has("));
+
+  const ports = resolveDevToolsPortCandidates({ env: { AGY_CDP_PORT: "9222" }, existsImpl: () => false });
+  assert.ok(ports.ports.includes(9222));
+
+  const bundle = buildPageRuntimeScript({ owner: 123, initialState: { config: { theme: { id: "prism-aurora" } } } });
+  assert.ok(bundle.code.includes("dispose"));
+  assert.ok(bundle.code.includes("visibilitychange"));
+  assert.ok(bundle.code.includes("acs-token-strip-host"));
+  assert.ok(!bundle.code.includes(":has("));
+
+  const dry = await enableCdpAndRestart({ dryRun: true, antigravityExe: "C:\\Antigravity\\Antigravity.exe" });
+  assert.equal(dry.ok, true);
+  assert.equal(dry.dryRun, true);
+  assert.equal(dry.restarted, false);
 });

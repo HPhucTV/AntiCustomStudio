@@ -126,3 +126,28 @@ Tệp này ghi lại toàn bộ lịch sử phiên làm việc, bằng chứng k
   agy plugin validate --strict "c:\Users\tranh\Documents\Duy\Anti Custom"
   agy plugin install "c:\Users\tranh\Documents\Duy\Anti Custom"
   ```
+
+
+---
+
+## Session 02 — 2026-12-05: Sửa lỗi Aux Pane không click được & Nâng cấp CDP Injector Prism Aurora
+
+### 1. Chẩn đoán nguyên nhân gốc rễ
+1. **Khung phụ (`sidecar://anti-custom-studio/studio_hub/`) không click được / trắng:**
+   * Thiếu `<script src="/preload.js"></script>`, không chuyển tiếp `?token=` / `x-sidecar-token` cho gateway `plugin://`, thiếu CORS/OPTIONS cho `plugin://*`, dùng `<script type="module">` với top-level `await` và `Promise.all` không có `try/catch` khiến `state` bị `null` và mọi thao tác click đều văng `TypeError`.
+   * Giao diện cũ cố định cột sidebar `224px` không có responsive cho khung Aux Pane hẹp.
+2. **Cửa sổ chính Antigravity chưa hiện Prism Aurora & thanh Token:**
+   * `cdp_bridge.mjs` trước đó chỉ là stub và chưa được khởi chạy trong `server.mjs`; chưa có CSS host cho DOM Antigravity `44.9.1` và chưa có nút 1-click tạo lối tắt khởi động kèm `--remote-debugging-port=0`.
+
+### 2. Sửa đổi đã thực hiện
+* `sidecars/studio_hub/themes.mjs`: Thêm `buildAntigravityHostCss()` (zero `:has()`) để áp dụng Prism Aurora · Nebula Glass, sidebar midnight obsidian, composer pill kính mờ và nút viền prismatic.
+* `sidecars/studio_hub/cdp_launcher.mjs` & `scripts/launch-with-cdp.ps1`: Tạo lối tắt Desktop riêng `Antigravity (AntiCustom).lnk` (không sửa binary/app.asar) và hỗ trợ khởi động lại với `--remote-debugging-port=0`.
+* `sidecars/studio_hub/cdp_bridge.mjs`: Nâng cấp thành WebSocket CDP injector thật (Node 24 built-in `WebSocket`), gắn tầng Aurora + Code-Dust + Media, thanh Token Strip nội tuyến (`5h % · tok/s · Cache % · ◐ %`), Studio Modal lớn, Lock Screen (`Ctrl+Shift+L`) / Boot HUD, i18n và `dispose()` sạch 100%.
+* `sidecars/studio_hub/server.mjs`: Hỗ trợ `sidecar_sdk`, `/preload.js`, `/_sidecar/*`, CORS `plugin://*`, tự gắn `?token=` vào HTML trả về, thêm `/api/cdp/status`, `/api/cdp/enable`, `/api/studio/open-modal`, `/api/lock/trigger`, `/api/chat/insert` và khởi chạy `cdpBridge`.
+* `sidecars/studio_hub/web/{index.html,styles.css,app.js}`: Chuyển sang classic `<script src="./app.js" defer>`, thêm `withToken()`, `DEFAULT_FALLBACK_STATE`, `Promise.allSettled`, banner hướng dẫn/bật CDP 1-click, menu responsive cho Aux Pane hẹp (`<= 720px`) và preview theme thu nhỏ.
+
+### 3. Kiểm chứng
+* `node --check`: PASS (`app.js`, `server.mjs`, `cdp_bridge.mjs`, `cdp_launcher.mjs`).
+* `node --test tests/*.test.mjs`: **43/43 PASS** (`0` fail).
+* `agy plugin validate --strict .`: **Validation passed**.
+* Loopback smoke test (`/?token=test123`, `/styles.css`, `/app.js`, `/preload.js`, `/api/health`, `/api/config`, `/api/cdp/status`): tất cả HTTP `200`.

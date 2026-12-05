@@ -34,6 +34,8 @@ import {
   resolveOpenFolderTarget
 } from "./system_diag.mjs";
 import { createBackupManager } from "./backup_manager.mjs";
+import { createCdpBridge } from "./cdp_bridge.mjs";
+import { getCdpLauncherStatus, enableCdpAndRestart } from "./cdp_launcher.mjs";
 
 const WEB_DIR = path.resolve(import.meta.dirname, "web");
 const STATIC_MIME = {
@@ -65,7 +67,18 @@ async function readBinaryBody(req, maxBytes = 50 * 1024 * 1024) {
   return Buffer.concat(chunks);
 }
 
-function sendJson(res, status, data) {
+function applyCorsHeaders(req, res) {
+  const origin = req.headers.origin;
+  if (origin && isAllowedOrigin(origin)) {
+    res.setHeader("Access-Control-Allow-Origin", origin);
+    res.setHeader("Vary", "Origin");
+    res.setHeader("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Filename, x-sidecar-token");
+  }
+}
+
+function sendJson(res, status, data, req = null) {
+  if (req) applyCorsHeaders(req, res);
   res.writeHead(status, {
     "Content-Type": "application/json; charset=utf-8",
     "Cache-Control": "no-store"
@@ -76,8 +89,17 @@ function sendJson(res, status, data) {
 export function isAllowedOrigin(origin) {
   if (!origin || origin === "null") return true;
   if (/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(origin)) return true;
-  if (/^plugin:\/\/[a-z0-9._-]+$/i.test(origin)) return true;
+  if (/^(plugin|sidecar|app):\/\/[a-z0-9._-]+$/i.test(origin)) return true;
   return false;
+}
+
+export function injectGatewayTokenIntoHtml(html, token) {
+  if (!token) return html;
+  const enc = encodeURIComponent(token);
+  return String(html)
+    .replace('src="/preload.js"', `src="/preload.js?token=${enc}"`)
+    .replace('href="./styles.css"', `href="./styles.css?token=${enc}"`)
+    .replace('src="./app.js"', `src="./app.js?token=${enc}"`);
 }
 
 export async function startStudioServer({
@@ -90,6 +112,7 @@ export async function startStudioServer({
   pluginsDir = getDefaultPluginsDir(),
   workspaceDir = path.resolve(import.meta.dirname, "../.."),
   openFolderDryRun = false,
+  disableSdk = !process.env.ANTIGRAVITY_SIDECAR_UI_TOKEN,
   port = Number(process.env.ANTIGRAVITY_SIDECAR_WEB_PORT || process.env.AGY_STUDIO_PORT || 47831),
   host = "127.0.0.1"
 }) {
@@ -97,6 +120,25 @@ export async function startStudioServer({
   const sseClients = new Set();
   const startedAt = Date.now();
   const backupManager = createBackupManager({ dataDir: store.dataDir, store, media });
+
+  let server = null;
+  let sdkHandler = null;
+  if (!disableSdk && port !== 0) {
+    try {
+      const sdk = await import("sidecar_sdk");
+      const app = new sdk.SidecarApp();
+      app.page("/", () => sdk.Response.html("<html></html>"));
+      server = await app.run();
+      const listeners = server.listeners("request");
+      if (listeners.length > 0) {
+        sdkHandler = listeners[0];
+        server.removeAllListeners("request");
+      }
+    } catch {
+      server = null;
+      sdkHandler = null;
+    }
+  }
 
   function broadcast(event, data) {
     const payload = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
@@ -112,18 +154,91 @@ export async function startStudioServer({
     return auth === `Bearer ${sessionToken}`;
   }
 
-  const server = http.createServer(async (req, res) => {
+  async function handleRequest(req, res) {
     try {
+      applyCorsHeaders(req, res);
+      if (req.method === "OPTIONS") {
+        res.writeHead(204, { "Cache-Control": "no-store" });
+        return res.end();
+      }
+
       const url = new URL(req.url, `http://${host}`);
       const pathname = url.pathname;
 
+      if (pathname === "/preload.js" || pathname.startsWith("/_sidecar/")) {
+        if (sdkHandler) {
+          return sdkHandler(req, res);
+        }
+        if (pathname === "/preload.js") {
+          res.writeHead(200, { "Content-Type": "application/javascript; charset=utf-8", "Cache-Control": "no-store" });
+          return res.end("window.sidecar = window.sidecar || {};");
+        }
+        return sendJson(res, 200, { views: [{ path: "/", title: "AntiCustom Studio" }] }, req);
+      }
+
       if (req.method === "GET" && pathname === "/api/health") {
+        const cdpStatus = cdpBridge?.getStatus?.() || {
+          connected: Boolean(cdpBridge?.isConnected?.()),
+          state: "inactive",
+          attachedCount: 0,
+          port: 0,
+          portFileFound: false,
+          lastError: ""
+        };
         return sendJson(res, 200, {
           ok: true,
           version: "0.1.0",
           cdpConnected: Boolean(cdpBridge?.isConnected?.()),
+          cdpStatus,
           sessionToken
         });
+      }
+
+      if (req.method === "GET" && pathname === "/api/cdp/status") {
+        const cdpStatus = cdpBridge?.getStatus?.() || {
+          connected: Boolean(cdpBridge?.isConnected?.()),
+          state: "inactive",
+          attachedCount: 0,
+          port: 0,
+          portFileFound: false,
+          lastError: ""
+        };
+        return sendJson(res, 200, {
+          ...cdpStatus,
+          launcher: getCdpLauncherStatus()
+        });
+      }
+
+      if (req.method === "POST" && pathname === "/api/cdp/enable") {
+        if (!isAuthorized(req)) return sendJson(res, 401, { error: "Unauthorized" });
+        const body = await readJsonBody(req);
+        const result = await enableCdpAndRestart({
+          dataDir: store.dataDir,
+          restart: body.restart !== false,
+          dryRun: Boolean(body.dryRun || openFolderDryRun)
+        });
+        return sendJson(res, result.ok ? 200 : 400, result);
+      }
+
+      if (req.method === "POST" && pathname === "/api/studio/open-modal") {
+        if (!isAuthorized(req)) return sendJson(res, 401, { error: "Unauthorized" });
+        const opened = Boolean(await cdpBridge?.openStudioModal?.());
+        return sendJson(res, 200, { ok: opened });
+      }
+
+      if (req.method === "POST" && pathname === "/api/lock/trigger") {
+        if (!isAuthorized(req)) return sendJson(res, 401, { error: "Unauthorized" });
+        const body = await readJsonBody(req);
+        const mode = body.mode === "hud" ? "hud" : "lock";
+        const triggered = Boolean(await cdpBridge?.triggerLock?.(mode));
+        return sendJson(res, 200, { ok: triggered, mode });
+      }
+
+      if (req.method === "POST" && pathname === "/api/chat/insert") {
+        if (!isAuthorized(req)) return sendJson(res, 401, { error: "Unauthorized" });
+        const body = await readJsonBody(req);
+        const inserted = Boolean(await cdpBridge?.insertPrompt?.(String(body.prompt || "")));
+        return sendJson(res, 200, { ok: inserted });
       }
 
       if (req.method === "GET" && pathname === "/api/events") {
@@ -491,7 +606,23 @@ export async function startStudioServer({
         const target = path.resolve(WEB_DIR, rel);
         if (target.startsWith(WEB_DIR + path.sep) && fs.existsSync(target)) {
           const ext = path.extname(target);
-          res.writeHead(200, { "Content-Type": STATIC_MIME[ext] || "application/octet-stream" });
+          if (rel === "index.html") {
+            const gatewayToken = url.searchParams.get("token")
+              || url.searchParams.get("_sidecar_token")
+              || process.env.ANTIGRAVITY_SIDECAR_UI_TOKEN
+              || "";
+            const rawHtml = await fsp.readFile(target, "utf8");
+            const html = injectGatewayTokenIntoHtml(rawHtml, gatewayToken);
+            res.writeHead(200, {
+              "Content-Type": STATIC_MIME[ext],
+              "Cache-Control": "no-store"
+            });
+            return res.end(html);
+          }
+          res.writeHead(200, {
+            "Content-Type": STATIC_MIME[ext] || "application/octet-stream",
+            "Cache-Control": "no-store"
+          });
           return fs.createReadStream(target).pipe(res);
         }
       }
@@ -500,9 +631,14 @@ export async function startStudioServer({
     } catch (err) {
       sendJson(res, 400, { error: err.message });
     }
-  });
+  }
 
-  await new Promise((resolve) => server.listen(port, host, resolve));
+  if (server) {
+    server.on("request", handleRequest);
+  } else {
+    server = http.createServer(handleRequest);
+    await new Promise((resolve) => server.listen(port, host, resolve));
+  }
   const actualPort = server.address().port;
 
   return {
@@ -518,8 +654,62 @@ export async function startStudioServer({
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const dataDir = process.env.PLUGIN_DATA || path.resolve(import.meta.dirname, "../../data");
+  const brainDir = getDefaultBrainDir();
   const store = await createStore(dataDir);
   const media = await createMediaManager(dataDir);
-  const srv = await startStudioServer({ store, media });
+
+  let latestTelemetry = await collectTelemetry({ brainDir, tokenPool: store.getConfig().tokenPool }).catch(() => null);
+  let activePort = 0;
+
+  const cdpBridge = createCdpBridge({
+    getSnapshot: () => sanitizeConfigForClient(store.getConfig()),
+    getTelemetry: () => latestTelemetry,
+    getMediaInfo: (cfg) => {
+      const id = cfg?.media?.activeId;
+      if (!id) return null;
+      const item = (media.listMediaSync?.() || []).find((m) => m.id === id);
+      if (!item || !activePort) return null;
+      return {
+        id: item.id,
+        kind: item.kind,
+        url: `http://127.0.0.1:${activePort}/media/user/${encodeURIComponent(item.filename)}`
+      };
+    },
+    getGlossary: (cfg) => mergeGlossary(cfg?.i18n?.customTerms || {}),
+    getSidecarPort: () => activePort,
+    onInvoke: async (payload) => {
+      if (payload?.action === "verifyPin") {
+        const cfg = store.getConfig();
+        return { valid: verifyPin(String(payload.pin || ""), cfg.lockScreen?.pinHash, cfg.lockScreen?.pinSalt) };
+      }
+      return { ok: true };
+    }
+  });
+
+  const srv = await startStudioServer({ store, media, brainDir, cdpBridge });
+  activePort = srv.port;
+  cdpBridge.startPolling(2500);
+
+  const telemetryTimer = setInterval(async () => {
+    try {
+      latestTelemetry = await collectTelemetry({ brainDir, tokenPool: store.getConfig().tokenPool });
+      if (cdpBridge.isConnected()) {
+        await cdpBridge.pushTelemetry(latestTelemetry);
+      }
+    } catch {
+      // Ignore transient telemetry read errors
+    }
+  }, 8000);
+  telemetryTimer.unref?.();
+
+  const shutdown = async () => {
+    clearInterval(telemetryTimer);
+    await cdpBridge.stop().catch(() => {});
+    await srv.close().catch(() => {});
+    process.exit(0);
+  };
+  process.once("SIGTERM", () => void shutdown());
+  process.once("SIGINT", () => void shutdown());
+
   console.log(`[AntiCustom Studio] listening on http://127.0.0.1:${srv.port}`);
 }

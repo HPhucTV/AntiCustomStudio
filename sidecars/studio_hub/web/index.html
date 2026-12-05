@@ -4,11 +4,12 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>AntiCustom Studio</title>
+  <script src="/preload.js"></script>
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
   <div class="studio-shell">
-    <aside class="sidebar">
+    <aside class="sidebar" id="studioSidebar">
       <div class="brand">
         <div class="brand-left">
           <span class="brand-dot"></span>
@@ -18,28 +19,29 @@
       </div>
 
       <div class="nav-group">HỆ THỐNG</div>
-      <button class="nav-item" data-view="overview">Tổng quan & Token</button>
-      <button class="nav-item" data-view="profile-env">Hồ sơ & Môi trường</button>
-      <button class="nav-item" data-view="health">Sức khỏe & Tối ưu</button>
-      <button class="nav-item" data-view="system">Quản trị Máy tính</button>
-      <button class="nav-item" data-view="backup">Bảo mật & Sao lưu</button>
+      <button type="button" class="nav-item" data-view="overview">Tổng quan &amp; Token</button>
+      <button type="button" class="nav-item" data-view="profile-env">Hồ sơ &amp; Môi trường</button>
+      <button type="button" class="nav-item" data-view="health">Sức khỏe &amp; Tối ưu</button>
+      <button type="button" class="nav-item" data-view="system">Quản trị Máy tính</button>
+      <button type="button" class="nav-item" data-view="backup">Bảo mật &amp; Sao lưu</button>
 
       <div class="nav-group">CÔNG CỤ</div>
-      <button class="nav-item" data-view="plugins">Plug-ins mở rộng</button>
-      <button class="nav-item" data-view="skill-rea">Skill • Form • REA</button>
-      <button class="nav-item" data-view="i18n">Nội dung & Việt hóa</button>
+      <button type="button" class="nav-item" data-view="plugins">Plug-ins mở rộng</button>
+      <button type="button" class="nav-item" data-view="skill-rea">Skill • Form • REA</button>
+      <button type="button" class="nav-item" data-view="i18n">Nội dung &amp; Việt hóa</button>
 
       <div class="nav-group">GIAO DIỆN</div>
-      <button class="nav-item active" data-view="themes">Chủ đề & Màu sắc</button>
-      <button class="nav-item" data-view="media">Ảnh nền & Video</button>
-      <button class="nav-item" data-view="lockscreen">Màn hình đăng nhập</button>
-      <button class="nav-item" data-view="audio">Giọng đọc & Thông báo</button>
-      <button class="nav-item" data-view="profiles">Cá nhân hóa (U1–U8)</button>
+      <button type="button" class="nav-item active" data-view="themes">Chủ đề &amp; Màu sắc</button>
+      <button type="button" class="nav-item" data-view="media">Ảnh nền &amp; Video</button>
+      <button type="button" class="nav-item" data-view="lockscreen">Màn hình đăng nhập</button>
+      <button type="button" class="nav-item" data-view="audio">Giọng đọc &amp; Thông báo</button>
+      <button type="button" class="nav-item" data-view="profiles">Cá nhân hóa (U1–U8)</button>
     </aside>
 
     <main class="workspace">
       <header class="topbar">
         <div class="topbar-left">
+          <button type="button" class="btn-ghost mobile-menu-btn" id="mobileMenuBtn">☰ Menu (13)</button>
           <span class="status-pill" id="liveTokenMini">5h 100% · — tok/s · Cache 0.0% · 0%</span>
         </div>
         <div class="topbar-right">
@@ -48,9 +50,22 @@
         </div>
       </header>
 
+      <nav class="mobile-tabs" id="mobileTabs" aria-label="Điều hướng nhanh">
+        <button type="button" class="mobile-tab active" data-view="themes">Chủ đề</button>
+        <button type="button" class="mobile-tab" data-view="overview">Token 5h</button>
+        <button type="button" class="mobile-tab" data-view="media">Ảnh/Video</button>
+        <button type="button" class="mobile-tab" data-view="lockscreen">Đăng nhập</button>
+        <button type="button" class="mobile-tab" data-view="skill-rea">Skill•REA</button>
+        <button type="button" class="mobile-tab" data-view="i18n">Việt hóa</button>
+        <button type="button" class="mobile-tab" data-view="system">Hệ thống</button>
+      </nav>
+
+      <div id="cdpBannerSlot"></div>
+      <div id="errorBanner" class="error-banner" hidden></div>
+
       <section id="viewContainer" class="view-container"></section>
     </main>
   </div>
-  <script type="module" src="./app.js"></script>
+  <script src="./app.js" defer></script>
 </body>
 </html>

@@ -238,3 +238,149 @@ export function buildThemeCss(themeConfig = {}) {
   --acs-blur: ${blurPx.toFixed(1)}px;
 }`;
 }
+
+export function buildAntigravityHostCss(themeConfig = {}, { hasMedia = false } = {}) {
+  const theme = THEMES.find((t) => t.id === themeConfig.id) || THEMES[0];
+  const surface = SURFACES.find((s) => s.id === themeConfig.surfaceMode) || SURFACES[0];
+  const resolvedFontId = themeConfig.fontId === "auto" ? theme.defaultFont : themeConfig.fontId;
+  let fontStack = (FONTS.find((f) => f.id === resolvedFontId) || FONTS[1]).stack;
+
+  if (themeConfig.fontId === "custom") {
+    const clean = sanitizeFontName(themeConfig.customFontName);
+    fontStack = clean ? `'${clean}', 'Segoe UI', sans-serif` : FONTS[1].stack;
+  }
+
+  const isDark = theme.mode !== "light";
+  const isSolid = surface.id === "pure-solid";
+  const blurPx = isSolid
+    ? 0
+    : Math.min(24, Math.max(0, Number(themeConfig.blurPx ?? 16) * surface.blurMultiplier));
+  const blurRule = isSolid ? "none" : `blur(${blurPx.toFixed(1)}px) saturate(165%)`;
+  const shellBg = hasMedia ? "transparent" : theme.bg;
+  const sidebarBg = isSolid
+    ? theme.sidebarBg
+    : isDark
+      ? "linear-gradient(180deg, rgba(13, 17, 25, 0.78) 0%, rgba(9, 11, 16, 0.70) 100%)"
+      : "linear-gradient(180deg, rgba(244, 247, 245, 0.82) 0%, rgba(235, 241, 237, 0.74) 100%)";
+  const titlebarBg = isSolid
+    ? theme.titlebarBg
+    : isDark
+      ? "linear-gradient(180deg, rgba(12, 16, 24, 0.82), rgba(10, 14, 22, 0.68))"
+      : "linear-gradient(180deg, rgba(240, 245, 241, 0.84), rgba(232, 239, 234, 0.72))";
+
+  return `${buildThemeCss(themeConfig)}
+
+:root, html, body {
+  color-scheme: ${isDark ? "dark" : "light"} !important;
+  --background: ${theme.bg} !important;
+  --foreground: ${theme.text} !important;
+  --primary: ${theme.accent} !important;
+  --primary-foreground: ${isDark ? "#090B10" : "#FFFFFF"} !important;
+  --link: ${theme.accent} !important;
+  --secondary: ${isDark ? "rgba(255, 255, 255, 0.08)" : "rgba(15, 23, 42, 0.06)"} !important;
+  --secondary-foreground: ${theme.text} !important;
+  --muted: ${isDark ? "rgba(255, 255, 255, 0.05)" : "rgba(15, 23, 42, 0.05)"} !important;
+  --muted-foreground: ${theme.muted} !important;
+  --sidebar: ${theme.sidebarBg} !important;
+  --sidebar-secondary: ${isDark ? "rgba(96, 165, 250, 0.14)" : "rgba(21, 128, 61, 0.12)"} !important;
+  --content: ${shellBg} !important;
+  --card: ${theme.surface} !important;
+  --card-border: ${theme.border} !important;
+  --border: ${theme.border} !important;
+  --shell: ${shellBg} !important;
+  --shell-canvas: ${shellBg} !important;
+  --glass: ${theme.composerBg} !important;
+  --glass-border: ${theme.composerBorder} !important;
+  font-family: ${fontStack};
+}
+
+html, body {
+  background-color: ${theme.bg} !important;
+}
+
+#root {
+  position: relative !important;
+  z-index: 1 !important;
+}
+
+#root,
+.agy-shell,
+body[data-agy-theme] .agy-shell,
+.agy-inset-shell,
+body[data-agy-theme] .agy-inset-shell,
+.agy-sheet,
+.agy-sheet[data-sheet-inset],
+.agy-sheet[data-sheet-inset] [data-main-content-body],
+[data-main-content-body],
+[data-testid="conversation-view"],
+[data-testid="conversation-list-sidebar"],
+[data-testid="conversation-list-sidebar"] .bg-sidebar,
+.absolute.bottom-0.z-10.pointer-events-none,
+.absolute.bottom-0.z-10.pointer-events-none.left-4 {
+  background: transparent !important;
+  background-color: transparent !important;
+  background-image: none !important;
+}
+
+.shrink-0.flex.bg-sidebar {
+  position: relative !important;
+  z-index: 90 !important;
+  background: ${titlebarBg} !important;
+  backdrop-filter: ${blurRule} !important;
+  border-bottom: 1px solid ${theme.border} !important;
+}
+
+[data-testid="title-menu-bar"] {
+  background: transparent !important;
+  backdrop-filter: none !important;
+}
+
+[data-testid="sidebar-split"] > div:first-child .bg-sidebar.h-full {
+  background: ${sidebarBg} !important;
+  backdrop-filter: ${blurRule} !important;
+  border-right: 1px solid ${theme.border} !important;
+}
+
+[data-testid="conversation-row-sidebar"][data-active="true"],
+[data-testid="conversation-row-sidebar"][aria-current="page"],
+[data-testid="conversation-row-sidebar"].bg-onyx-selected,
+[data-testid="conversation-row-sidebar"].bg-sidebar-secondary {
+  background: ${isDark ? "rgba(96, 165, 250, 0.16)" : "rgba(21, 128, 61, 0.14)"} !important;
+  border-radius: 10px !important;
+}
+
+[data-testid="agent-input-box"] {
+  background: transparent !important;
+  backdrop-filter: none !important;
+}
+
+.surface-composer {
+  background: transparent !important;
+  padding: 0 !important;
+  border-radius: 22px !important;
+}
+
+.surface-composer-card {
+  background: ${theme.composerBg} !important;
+  border: 1px solid ${theme.composerBorder} !important;
+  border-radius: 21px !important;
+  backdrop-filter: ${blurRule} !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 12px 34px rgba(0, 0, 0, 0.48) !important;
+}
+
+[data-testid="user-message-bubble"],
+.agy-user-bubble {
+  background: ${theme.userBubbleBg} !important;
+  border: 1px solid ${theme.border} !important;
+  backdrop-filter: ${blurRule} !important;
+}
+
+.agy-composer-footer button:last-of-type {
+  position: relative !important;
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.20), 0 0 14px rgba(139, 92, 246, 0.35) !important;
+}
+
+pre, code, .monaco-editor {
+  font-family: 'JetBrains Mono', 'Cascadia Code', ui-monospace, SFMono-Regular, Consolas, monospace;
+}`;
+}

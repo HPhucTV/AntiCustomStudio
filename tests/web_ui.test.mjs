@@ -3,12 +3,18 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
 
+import { execFileSync } from "node:child_process";
+
 const WEB_DIR = path.resolve(import.meta.dirname, "../sidecars/studio_hub/web");
 
 test("Studio Dashboard HTML/CSS/JS uses relative paths, 13 sidebar items, and zero :has()", async () => {
   const html = await fs.readFile(path.join(WEB_DIR, "index.html"), "utf8");
   const css = await fs.readFile(path.join(WEB_DIR, "styles.css"), "utf8");
   const js = await fs.readFile(path.join(WEB_DIR, "app.js"), "utf8");
+
+  assert.ok(html.includes("/preload.js"));
+  assert.ok(!html.includes('type="module"'));
+  assert.ok(html.includes('src="./app.js" defer'));
 
   assert.ok(html.includes("./styles.css"));
   assert.ok(html.includes("./app.js"));
@@ -28,6 +34,7 @@ test("Studio Dashboard HTML/CSS/JS uses relative paths, 13 sidebar items, and ze
   assert.ok(html.includes('data-view="i18n">Nội dung & Việt hóa</button>') || html.includes('data-view="i18n">Nội dung &amp; Việt hóa</button>'));
 
   assert.ok(!css.includes(":has("));
+  assert.ok(css.includes("@media (max-width: 720px)"));
   assert.ok(css.includes("agy-composer-pill"));
   assert.ok(css.includes("agy-prism-action"));
   assert.ok(css.includes("lock-preview-stage"));
@@ -50,4 +57,5 @@ test("Studio Dashboard HTML/CSS/JS uses relative paths, 13 sidebar items, and ze
   assert.ok(js.includes("renderBackupView"));
   assert.ok(js.includes("buildRadialContextSvg"));
   assert.ok(js.includes("escapeHtml"));
+  execFileSync(process.execPath, ["--check", path.join(WEB_DIR, "app.js")], { stdio: "pipe" });
 });
