@@ -1,0 +1,257 @@
+import http from "node:http";
+import fs from "node:fs";
+import fsp from "node:fs/promises";
+import path from "node:path";
+import crypto from "node:crypto";
+import { pathToFileURL } from "node:url";
+import { createStore } from "./store.mjs";
+import { createMediaManager } from "./media_manager.mjs";
+import { listThemes, listSurfaces, listFonts, buildThemeCss } from "./themes.mjs";
+import { collectTelemetry, getDefaultBrainDir } from "./telemetry.mjs";
+
+const WEB_DIR = path.resolve(import.meta.dirname, "web");
+const STATIC_MIME = {
+  ".html": "text/html; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".js": "application/javascript; charset=utf-8",
+  ".svg": "image/svg+xml"
+};
+
+async function readJsonBody(req, maxBytes = 1024 * 1024) {
+  const chunks = [];
+  let total = 0;
+  for await (const chunk of req) {
+    total += chunk.length;
+    if (total > maxBytes) throw new Error("Payload too large");
+    chunks.push(chunk);
+  }
+  return JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+}
+
+async function readBinaryBody(req, maxBytes = 50 * 1024 * 1024) {
+  const chunks = [];
+  let total = 0;
+  for await (const chunk of req) {
+    total += chunk.length;
+    if (total > maxBytes) throw new Error("File too large");
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
+}
+
+function sendJson(res, status, data) {
+  res.writeHead(status, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "no-store"
+  });
+  res.end(JSON.stringify(data));
+}
+
+export function isAllowedOrigin(origin) {
+  if (!origin || origin === "null") return true;
+  if (/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(origin)) return true;
+  if (/^plugin:\/\/[a-z0-9._-]+$/i.test(origin)) return true;
+  return false;
+}
+
+export async function startStudioServer({
+  store,
+  media,
+  cdpBridge = null,
+  brainDir = getDefaultBrainDir(),
+  port = Number(process.env.ANTIGRAVITY_SIDECAR_WEB_PORT || process.env.AGY_STUDIO_PORT || 47831),
+  host = "127.0.0.1"
+}) {
+  const sessionToken = crypto.randomBytes(24).toString("hex");
+  const sseClients = new Set();
+
+  function broadcast(event, data) {
+    const payload = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+    for (const client of sseClients) {
+      client.write(payload);
+    }
+  }
+
+  function isAuthorized(req) {
+    const origin = req.headers.origin || "";
+    if (!isAllowedOrigin(origin)) return false;
+    const auth = req.headers.authorization || "";
+    return auth === `Bearer ${sessionToken}`;
+  }
+
+  const server = http.createServer(async (req, res) => {
+    try {
+      const url = new URL(req.url, `http://${host}`);
+      const pathname = url.pathname;
+
+      if (req.method === "GET" && pathname === "/api/health") {
+        return sendJson(res, 200, {
+          ok: true,
+          version: "0.1.0",
+          cdpConnected: Boolean(cdpBridge?.isConnected?.()),
+          sessionToken
+        });
+      }
+
+      if (req.method === "GET" && pathname === "/api/events") {
+        res.writeHead(200, {
+          "Content-Type": "text/event-stream",
+          "Cache-Control": "no-cache",
+          "Connection": "keep-alive"
+        });
+        res.write(`event: ready\ndata: ${JSON.stringify({ ok: true })}\n\n`);
+        sseClients.add(res);
+        req.on("close", () => sseClients.delete(res));
+        return;
+      }
+
+      if (req.method === "GET" && pathname === "/api/config") {
+        const cfg = store.getConfig();
+        return sendJson(res, 200, {
+          ...cfg,
+          themes: listThemes(),
+          surfaces: listSurfaces(),
+          fonts: listFonts(),
+          compiledCss: buildThemeCss(cfg.theme)
+        });
+      }
+
+      if (req.method === "PATCH" && pathname === "/api/config") {
+        if (!isAuthorized(req)) return sendJson(res, 401, { error: "Unauthorized" });
+        const body = await readJsonBody(req);
+        const updated = await store.patchConfig(body);
+        broadcast("config:updated", updated);
+        await cdpBridge?.pushDelta?.(updated);
+        return sendJson(res, 200, updated);
+      }
+
+      if (req.method === "POST" && pathname === "/api/config/reset") {
+        if (!isAuthorized(req)) return sendJson(res, 401, { error: "Unauthorized" });
+        const updated = await store.resetDefaults();
+        broadcast("config:updated", updated);
+        await cdpBridge?.pushDelta?.(updated);
+        return sendJson(res, 200, updated);
+      }
+
+      if (req.method === "POST" && pathname === "/api/profile/switch") {
+        if (!isAuthorized(req)) return sendJson(res, 401, { error: "Unauthorized" });
+        const body = await readJsonBody(req);
+        const updated = await store.switchProfile(body.profileId);
+        broadcast("config:updated", updated);
+        await cdpBridge?.pushDelta?.(updated);
+        return sendJson(res, 200, updated);
+      }
+
+      if (req.method === "PATCH" && pathname.startsWith("/api/profile/")) {
+        if (!isAuthorized(req)) return sendJson(res, 401, { error: "Unauthorized" });
+        const profileId = pathname.slice("/api/profile/".length);
+        const body = await readJsonBody(req);
+        const updated = await store.updateProfile(profileId, body);
+        broadcast("config:updated", updated);
+        return sendJson(res, 200, updated);
+      }
+
+      if (req.method === "GET" && pathname === "/api/telemetry/summary") {
+        const cfg = store.getConfig();
+        const summary = await collectTelemetry({ brainDir, tokenPool: cfg.tokenPool });
+        return sendJson(res, 200, summary);
+      }
+
+      if (req.method === "GET" && pathname === "/api/media/list") {
+        return sendJson(res, 200, { items: await media.listMedia() });
+      }
+
+      if (req.method === "POST" && pathname === "/api/media/upload") {
+        if (!isAuthorized(req)) return sendJson(res, 401, { error: "Unauthorized" });
+        const filename = decodeURIComponent(req.headers["x-filename"] || "upload.mp4");
+        const buf = await readBinaryBody(req);
+        const result = await media.saveUpload(filename, buf);
+        broadcast("media:updated", result.item);
+        return sendJson(res, 201, result);
+      }
+
+      if (req.method === "PATCH" && pathname.startsWith("/api/media/")) {
+        if (!isAuthorized(req)) return sendJson(res, 401, { error: "Unauthorized" });
+        const id = pathname.slice("/api/media/".length);
+        const body = await readJsonBody(req);
+        const updated = await media.updateFlags(id, body);
+        broadcast("media:updated", updated);
+        return sendJson(res, 200, updated);
+      }
+
+      if (req.method === "DELETE" && pathname.startsWith("/api/media/")) {
+        if (!isAuthorized(req)) return sendJson(res, 401, { error: "Unauthorized" });
+        const id = pathname.slice("/api/media/".length);
+        const deleted = await media.deleteMedia(id);
+        broadcast("media:updated", { deletedId: id });
+        return sendJson(res, 200, { deleted });
+      }
+
+      if (req.method === "GET" && pathname.startsWith("/media/user/")) {
+        const filename = decodeURIComponent(pathname.slice("/media/user/".length));
+        const filePath = media.resolveSafePath("user", filename);
+        const mime = media.getMimeType(filename) || "application/octet-stream";
+        const stat = await fsp.stat(filePath);
+        const range = req.headers.range;
+
+        if (range) {
+          const match = /^bytes=(\d*)-(\d*)$/.exec(range);
+          if (!match) return sendJson(res, 416, { error: "Invalid Range" });
+          const start = match[1] ? Number(match[1]) : 0;
+          const end = match[2] ? Math.min(Number(match[2]), stat.size - 1) : stat.size - 1;
+          res.writeHead(206, {
+            "Content-Range": `bytes ${start}-${end}/${stat.size}`,
+            "Accept-Ranges": "bytes",
+            "Content-Length": end - start + 1,
+            "Content-Type": mime,
+            "Cache-Control": "public, max-age=86400"
+          });
+          return fs.createReadStream(filePath, { start, end, highWaterMark: 65536 }).pipe(res);
+        }
+
+        res.writeHead(200, {
+          "Accept-Ranges": "bytes",
+          "Content-Length": stat.size,
+          "Content-Type": mime,
+          "Cache-Control": "public, max-age=86400"
+        });
+        return fs.createReadStream(filePath, { highWaterMark: 65536 }).pipe(res);
+      }
+
+      if (req.method === "GET") {
+        const rel = pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");
+        const target = path.resolve(WEB_DIR, rel);
+        if (target.startsWith(WEB_DIR + path.sep) && fs.existsSync(target)) {
+          const ext = path.extname(target);
+          res.writeHead(200, { "Content-Type": STATIC_MIME[ext] || "application/octet-stream" });
+          return fs.createReadStream(target).pipe(res);
+        }
+      }
+
+      sendJson(res, 404, { error: "Not found" });
+    } catch (err) {
+      sendJson(res, 400, { error: err.message });
+    }
+  });
+
+  await new Promise((resolve) => server.listen(port, host, resolve));
+  const actualPort = server.address().port;
+
+  return {
+    port: actualPort,
+    sessionToken,
+    close: () =>
+      new Promise((resolve) => {
+        for (const client of sseClients) client.end();
+        server.close(resolve);
+      })
+  };
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const dataDir = process.env.PLUGIN_DATA || path.resolve(import.meta.dirname, "../../data");
+  const store = await createStore(dataDir);
+  const media = await createMediaManager(dataDir);
+  const srv = await startStudioServer({ store, media });
+  console.log(`[AntiCustom Studio] listening on http://127.0.0.1:${srv.port}`);
+}

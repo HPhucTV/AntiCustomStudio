@@ -1,0 +1,11 @@
+{
+  "token-budget-guard": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "node ./hooks/pre_invocation_budget.mjs",
+        "timeout": 5
+      }
+    ]
+  }
+}

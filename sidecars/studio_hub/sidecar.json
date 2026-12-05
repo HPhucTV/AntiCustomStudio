@@ -1,0 +1,20 @@
+{
+  "command": "node",
+  "args": [
+    "server.mjs"
+  ],
+  "display_name": "AntiCustom Studio",
+  "description": "Bảng điều khiển giao diện Prism Aurora Nebula Glass, kho Video MP4/Ảnh 2K, hồ sơ U1–U8 và thanh Pool Token 5h.",
+  "has_web_ui": true,
+  "restart_policy": "always",
+  "ui_config": {
+    "display_name": "AntiCustom Studio",
+    "views": [
+      {
+        "title": "AntiCustom Studio",
+        "path": "/",
+        "entrypoint": "SIDECAR_UI_ENTRYPOINT_AUX_PANE"
+      }
+    ]
+  }
+}

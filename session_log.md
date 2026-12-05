@@ -41,3 +41,28 @@ Tệp này ghi lại toàn bộ lịch sử phiên làm việc, bằng chứng k
 ### 5. Điểm nối tiếp cho phiên sau (Next Steps)
 1. Người dùng rà soát `docs/superpowers/specs/2026-12-05-anti-custom-studio-design.md` và `docs/superpowers/plans/2026-12-05-phase1-core-theme-media.md`.
 2. Sau khi duyệt, bắt đầu thực thi **Phase 1 — Task 1** (`plugin.json`, `sidecar.json`, `SKILL.md`, `tests/manifest.test.mjs`) theo quy trình TDD (`node --test`).
+
+
+---
+
+## Session 02 — 2026-12-05: Triển khai Phase 1 (MVP) — Prism Aurora UI & Pool Token 5h
+
+### 1. Mục tiêu phiên
+* Thiết kế chủ đề mặc định #1 **`prism-aurora` (*Prism Aurora · Nebula Glass*)** khớp theo 2 ảnh giao diện tham chiếu (nền tối `#090B10`, sidebar obsidian `#0D1119`, quầng cực quang đa sắc dưới đáy, khung chat kính mờ + vòng nhẫn lăng kính).
+* Bổ sung **Bộ đếm & Kiểm soát Pool Token 5h cá nhân** (`telemetry.mjs`, `runtime/token_bar.js`, `hooks/pre_invocation_budget.mjs`) đọc chỉ đọc từ `transcript.jsonl` cục bộ (`5h % · tok/s · Cache % · Context ◐ %`).
+* Hoàn thiện toàn bộ mã nguồn **Phase 1 (MVP)** và kiểm định bằng `node --test` + `agy plugin validate --strict`.
+
+### 2. Tệp mã nguồn đã tạo mới
+* Manifest & Hooks: `plugin.json`, `assets/logo.svg`, `sidecars/studio_hub/sidecar.json`, `hooks.json`, `hooks/pre_invocation_budget.mjs`, `rules/AGENTS.md`, `skills/anti-custom-studio/SKILL.md`, `scripts/install-local.ps1`
+* Backend Sidecar (`sidecars/studio_hub/`): `store.mjs`, `themes.mjs`, `telemetry.mjs`, `media_manager.mjs`, `server.mjs`, `cdp_bridge.mjs`
+* Frontend & Runtime: `sidecars/studio_hub/web/index.html`, `styles.css`, `app.js`, `runtime/engine.js`, `runtime/token_bar.js`
+* Bộ kiểm thử (`tests/`): `manifest.test.mjs`, `store.test.mjs`, `themes.test.mjs`, `telemetry.test.mjs`, `media_manager.test.mjs`, `server.test.mjs`, `web_ui.test.mjs`, `cdp_bridge.test.mjs`, `integration.test.mjs`
+
+### 3. Kết quả kiểm chứng thực tế
+* `node --test tests/*.test.mjs`: **18/18 tests pass** (`0` fail).
+* `agy plugin validate --strict .`: **Validation passed** (`skills 1 · rules 1 · hooks 1 · sidecars 1`).
+* **Live Smoke Test (đọc `transcript.jsonl` thật trên máy):** `defaultTheme: "prism-aurora"`, `scannedFiles: 2`, `compact: { poolLabel: "5h 52%", speedLabel: "103.0 tok/s", cacheLabel: "Cache 83.5%", contextLabel: "30%" }`, `contextModel: "Gemini 4 Hydrogen Medium"`.
+
+### 4. Điểm nối tiếp cho phiên sau (Next Steps)
+1. Cài đặt plugin vào Antigravity bằng `.\scripts\install-local.ps1` và mở Studio qua `[AntiCustom Studio](sidecar://anti-custom-studio/studio_hub/)`.
+2. Khi sẵn sàng, chuyển sang **Phase 2** (Boot Intro HUD, 8 Lock Screens 60fps & `Stop` Hook TTS chống báo sớm).

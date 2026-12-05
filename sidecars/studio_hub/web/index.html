@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="vi" data-acs-theme="prism-aurora">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AntiCustom Studio</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="studio-shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-left">
+          <span class="brand-dot"></span>
+          <span class="brand-title" id="brandTitle">AntiCustom Studio</span>
+        </div>
+        <span class="badge">v0.1</span>
+      </div>
+
+      <div class="nav-group">HỆ THỐNG</div>
+      <button class="nav-item" data-view="overview">Tổng quan & Token</button>
+      <button class="nav-item" data-view="profile-env">Hồ sơ & Môi trường <span class="tag">P4</span></button>
+      <button class="nav-item" data-view="health">Sức khỏe & Tối ưu <span class="tag">P4</span></button>
+      <button class="nav-item" data-view="system">Quản trị Máy tính <span class="tag">P4</span></button>
+      <button class="nav-item" data-view="backup">Bảo mật & Sao lưu <span class="tag">P4</span></button>
+
+      <div class="nav-group">CÔNG CỤ</div>
+      <button class="nav-item" data-view="plugins">Plug-ins mở rộng <span class="tag">P3</span></button>
+      <button class="nav-item" data-view="skill-rea">Skill • Form • REA <span class="tag">P3</span></button>
+      <button class="nav-item" data-view="i18n">Nội dung & Việt hóa <span class="tag">P3</span></button>
+
+      <div class="nav-group">GIAO DIỆN</div>
+      <button class="nav-item active" data-view="themes">Chủ đề & Màu sắc</button>
+      <button class="nav-item" data-view="media">Ảnh nền & Video</button>
+      <button class="nav-item" data-view="lockscreen">Màn hình đăng nhập <span class="tag">P2</span></button>
+      <button class="nav-item" data-view="audio">Giọng đọc & Thông báo <span class="tag">P2</span></button>
+      <button class="nav-item" data-view="profiles">Cá nhân hóa (U1–U8)</button>
+    </aside>
+
+    <main class="workspace">
+      <header class="topbar">
+        <div class="topbar-left">
+          <span class="status-pill" id="liveTokenMini">5h 100% · — tok/s · Cache 0.0% · 0%</span>
+        </div>
+        <div class="topbar-right">
+          <span id="cdpBadge" class="status-pill">Chế độ Aux Pane</span>
+          <span id="activeProfileBadge" class="status-pill">Hồ sơ: U1</span>
+        </div>
+      </header>
+
+      <section id="viewContainer" class="view-container"></section>
+    </main>
+  </div>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

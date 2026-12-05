@@ -16,12 +16,13 @@ flowchart LR
 
 ---
 
-## 2. Phase 1 (MVP) — Core Plugin, Giao diện & Kho Media (8 Tasks)
+## 2. Phase 1 (MVP) — Core Plugin, Prism Aurora UI, Kho Media MP4 & Pool Token 5h (ĐÃ HOÀN THÀNH)
 
-* **Tài liệu thực thi chi tiết:** [2026-12-05-phase1-core-theme-media.md](./superpowers/plans/2026-12-05-phase1-core-theme-media.md)
-* **Phạm vi:** Manifest plugin chuẩn, Sidecar `studio_hub` (Aux Pane), lưu trữ atomic & hồ sơ `U1–U8`, 6 themes / 3 surface modes / 8 fonts, Media Manager (MD5 dedup + `Range 206` streaming), Dashboard UI và Optional CDP Runtime Styler.
+* **Trạng thái:** **ĐÃ HOÀN THÀNH** (`18/18` tests pass, `agy plugin validate --strict .` đạt)
+* **Tài liệu kế hoạch chi tiết:** [2026-12-05-phase1-core-theme-media.md](./superpowers/plans/2026-12-05-phase1-core-theme-media.md)
+* **Phạm vi đã triển khai:** Manifest plugin chuẩn, Sidecar `studio_hub` (Aux Pane, `ANTIGRAVITY_SIDECAR_WEB_PORT`, relative `./` URLs), lưu trữ atomic & hồ sơ `U1–U8`, **7 themes với `prism-aurora` (*Prism Aurora · Nebula Glass*) làm mặc định** / 3 surface modes / 8 fonts, **Token Telemetry (`5h %`, `tok/s`, `Cache %`, `Context ◐ %`) + `PreInvocation` Soft Budget Hook**, Media Manager (MD5 dedup + `Range 206` streaming), Dashboard UI và Optional CDP Runtime Styler (`engine.js` + `token_bar.js`).
 * **Tiêu chí hoàn thành (DoD):**
-  * `node --test tests/*.test.mjs` đạt 100% pass.
+  * `node --test tests/*.test.mjs` đạt 100% pass (`18/18`).
   * `agy plugin validate --strict .` trả về exit code `0`.
   * Mở được Studio trong Aux Pane của Antigravity và chuyển theme/media tức thì qua SSE.
 

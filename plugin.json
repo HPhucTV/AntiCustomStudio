@@ -1,0 +1,12 @@
+{
+  "name": "anti-custom-studio",
+  "displayName": "AntiCustom Studio",
+  "version": "0.1.0",
+  "description": "Bộ tùy biến giao diện Prism Aurora Nebula Glass 60fps, kho Video MP4/Ảnh 2K, hồ sơ U1-U8 và thanh theo dõi Pool Token 5h cục bộ cho Google Antigravity 2.0.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "/anti-custom-studio Mở bảng điều khiển AntiCustom Studio trong khung phụ",
+    "/anti-custom-studio Chuyển giao diện Prism Aurora Nebula Glass hoặc tải nền MP4",
+    "/anti-custom-studio Xem thống kê Pool Token 5h, tok/s, Cache Hit và Context Fill"
+  ]
+}

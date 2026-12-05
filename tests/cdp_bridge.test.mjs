@@ -1,0 +1,41 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import path from "node:path";
+import { isAntigravityUiTarget } from "../sidecars/studio_hub/cdp_bridge.mjs";
+import { buildRadialSvg, renderTokenStripHtml } from "../runtime/token_bar.js";
+
+test("CDP target filter accepts Antigravity UI pages and ignores local dev servers", () => {
+  assert.equal(isAntigravityUiTarget({ type: "page", url: "https://127.0.0.1:5387/workbench.html" }), true);
+  assert.equal(isAntigravityUiTarget({ type: "page", url: "app://antigravity/index.html" }), true);
+  assert.equal(isAntigravityUiTarget({ type: "page", url: "http://127.0.0.1:3000/" }), false);
+  assert.equal(isAntigravityUiTarget({ type: "page", url: "http://localhost:5173/" }), false);
+  assert.equal(isAntigravityUiTarget({ type: "background_page", url: "https://127.0.0.1:5387/" }), false);
+});
+
+test("runtime/token_bar.js renders radial SVG pie and compact telemetry strip", () => {
+  const svg = buildRadialSvg(10);
+  assert.ok(svg.includes("<svg"));
+  assert.ok(svg.includes("stroke-dasharray"));
+
+  const html = renderTokenStripHtml({
+    compact: {
+      poolLabel: "5h 100%",
+      speedLabel: "109.3 tok/s",
+      cacheLabel: "Cache 80.1%",
+      contextLabel: "10%"
+    },
+    context: { fillPct: 10 }
+  });
+  assert.ok(html.includes("5h 100%"));
+  assert.ok(html.includes("109.3 tok/s"));
+  assert.ok(html.includes("Cache 80.1%"));
+  assert.ok(html.includes("10%"));
+});
+
+test("runtime/engine.js handles document.hidden pause, clean teardown, and zero :has()", async () => {
+  const src = await fs.readFile(path.resolve(import.meta.dirname, "../runtime/engine.js"), "utf8");
+  assert.ok(src.includes("visibilitychange"));
+  assert.ok(src.includes("teardown"));
+  assert.ok(!src.includes(":has("));
+});

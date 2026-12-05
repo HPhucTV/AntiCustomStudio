@@ -49,7 +49,8 @@ Dự án tuân thủ tuyệt đối các lằn ranh đỏ sau:
 
 | Phase | Phân hệ | Mục Sidebar | Trách nhiệm chính |
 | :--- | :--- | :--- | :--- |
-| **Phase 1 (MVP)** | **Cốt lõi & GIAO DIỆN** | `Chủ đề & Màu sắc` | 6 preset chủ đề, 3 chế độ bề mặt (`liquid-glass`, `soft-frost`, `pure-solid`), 8 bộ font, đồng bộ titlebar |
+| **Phase 1 (MVP)** | **Cốt lõi & GIAO DIỆN** | `Chủ đề & Màu sắc` | **Mặc định #1: `prism-aurora` (*Prism Aurora · Nebula Glass*)** + 6 preset khác (7 tổng), 3 surface modes, 8 bộ font, đồng bộ titlebar |
+| **Phase 1 (MVP)** | **HỆ THỐNG (Telemetry)** | `Tổng quan & Token` | Đếm Token cục bộ (`transcript.jsonl`), **Pool Token 5h cá nhân**, `tok/s`, `Cache %`, `Context Fill ◐ %`, Phanh mềm `PreInvocation` |
 | **Phase 1 (MVP)** | **GIAO DIỆN** | `Ảnh nền & Video` | Media Server `Range 206`, tách Ảnh tĩnh / Video MP4, MD5 dedup, gán `Áp dụng` / `+PL` / `Đ.Nhập` |
 | **Phase 1 (MVP)** | **GIAO DIỆN** | `Cá nhân hóa (U1–U8)` | 8 hồ sơ tùy biến tên Studio, lời chào, mã Operator, avatar, liên kết preset |
 | **Phase 2** | **GIAO DIỆN (FX & Audio)** | `Màn hình đăng nhập` | Boot Intro HUD + 8 bố cục Lock Screen + Canvas FX 60fps + `Ctrl+Shift+L` + PIN cục bộ |

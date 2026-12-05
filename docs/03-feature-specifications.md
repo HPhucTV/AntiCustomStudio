@@ -7,13 +7,14 @@ Tài liệu này mô tả chi tiết giao diện, hành vi, cấu trúc dữ li�
 ## Nhóm 1: GIAO DIỆN (5 Module)
 
 ### 1. Chủ đề & Màu sắc (`themes.mjs`) — *Phase 1*
-* **6 Bộ chủ đề (Presets) tích hợp sẵn:**
-  1. `cyber-neon` — *Cyber Neon · Night City* (màu nhấn Cyan/Blue `#38bdf8`, nền tối sâu `#080c14`)
-  2. `liquid-glass` — *Liquid Glass · Crystal* (nền mờ trong suốt viền sáng tinh tế)
-  3. `tokyo-night` — *Tokyo Neon Grid* (tím/hồng neon `#a855f7` & `#ec4899`)
-  4. `minimal-obsidian` — *Minimal Obsidian* (tối giản tương phản cao `#0b0d12`)
-  5. `aurora-mesh` — *Aurora Mesh* (chuyển sắc xanh ngọc `#10b981` → `#0ea5e9`)
-  6. `organic-biophilic` — *Organic Biophilic · Light* (tông sáng dịu mắt `#f4f7f5`, nhấn xanh lá `#15803d`)
+* **7 Bộ chủ đề (Presets) tích hợp sẵn (Mặc định #1: `prism-aurora`):**
+  1. `prism-aurora` — *Prism Aurora · Nebula Glass* **(Mặc định)**: Nền không gian tối sâu (`#090B10`), sidebar obsidian (`#0D1119`), quầng sáng cực quang đa sắc dưới đáy (hổ phách ấm + ngọc lam + tím indigo), họa tiết code-dust chìm tinh tế, khung chat kính mờ bo tròn `20px–22px` kèm vòng nhẫn cầu vồng lăng kính (`conic-gradient`) quanh nút tác vụ chính.
+  2. `cyber-neon` — *Cyber Neon · Night City* (màu nhấn Cyan/Blue `#38bdf8`, nền tối sâu `#080c14`)
+  3. `liquid-glass` — *Liquid Glass · Crystal* (nền mờ trong suốt viền sáng tinh tế)
+  4. `tokyo-night` — *Tokyo Neon Grid* (tím/hồng neon `#a855f7` & `#ec4899`)
+  5. `minimal-obsidian` — *Minimal Obsidian* (tối giản tương phản cao `#0b0d12`)
+  6. `aurora-mesh` — *Aurora Mesh* (chuyển sắc xanh ngọc `#10b981` → `#0ea5e9`)
+  7. `organic-biophilic` — *Organic Biophilic · Light* (tông sáng dịu mắt `#f4f7f5`, nhấn xanh lá `#15803d`)
 * **3 Chế độ bề mặt (`surfaceMode`):**
   * `liquid-glass`: Nền bán trong suốt + viền highlight + hiệu ứng pre-baked glass.
   * `soft-frost`: Kính mờ dịu nhẹ, giảm độ bão hòa nền phía sau để dễ đọc code.
@@ -87,11 +88,17 @@ Khớp trực tiếp với bố cục 4 tab và các điều khiển trong ảnh
 
 ---
 
-## Nhóm 3: HỆ THỐNG (5 Module) — *Phase 4*
+## Nhóm 3: HỆ THỐNG (5 Module) — *Phase 1 & Phase 4*
 
-### 9. Tổng quan (`telemetry.mjs`)
-* Hiển thị trạng thái kết nối Sidecar, CDP Runtime, Hooks, số lượng Skills/REA/Plugins đã nạp.
-* Thống kê Token, chi phí ước tính (USD), tốc độ giải mã thuần (`Decode tok/s`, loại bỏ TTFT và lọc nhiễu burst `<50 tok` / `<0.35s` / `>800 tok/s`) và TTFT trung bình (đọc chỉ đọc từ transcript/log cục bộ).
+### 9. Tổng quan & Pool Token 5h Cá nhân (`telemetry.mjs` & `runtime/token_bar.js`) — *Đã bật từ Phase 1*
+* **Đọc chỉ đọc `transcript.jsonl` cục bộ** (`~/.gemini/antigravity/brain/*/.system_generated/logs/transcript.jsonl`, các trường `source: "MODEL"`, `created_at`, `model`, `input_tokens`, `cache_read_tokens`, `output_tokens`).
+* **Thanh Telemetry Gọn (Inline Strip):** Hiển thị chính xác định dạng `5h <pct>% · <speed> tok/s · Cache <pct>% · ◐ <pct>%`:
+  * `5h <pct>%`: Phần trăm còn lại của **Pool Token 5h tự đặt** (`limit5hTokens`, mặc định `2,000,000`, trọng số `cacheReadWeight` mặc định `0.1`), kèm tốc độ đốt EMA và thời gian hồi dần.
+  * `<speed> tok/s`: Tốc độ giải mã thuần theo trọng số output (lọc bỏ `<50 tok`, `<0.35s`, `>180s`, `>800 tok/s`).
+  * `Cache <pct>%`: `cache_read_tokens / (input_tokens + cache_read_tokens)`.
+  * `◐ <pct>%`: Vòng SVG radial biểu diễn mức lấp đầy Context Window (`1M` cho Gemini, `200K` cho Claude/mặc định, có thể override).
+* **Phanh mềm tùy chọn (`hooks/pre_invocation_budget.mjs`):** Mặc định tắt (`softGateEnabled: false`); khi bật sẽ cảnh báo `/compact` hoặc chặn nhẹ khi Pool 5h về `0%`.
+* Hiển thị trạng thái kết nối Sidecar, CDP Runtime, Hooks.
 
 ### 10. Hồ sơ & Môi trường *(Thay thế an toàn cho "Tài khoản Google")*
 * Hiển thị phiên bản Antigravity (`44.9.1`), đường dẫn cài đặt, thư mục `~/.gemini/config/`, workspace đang mở, trạng thái `NODE_ENV` — **tuyệt đối không đọc cookie, token hay thông tin tài khoản Google**.
