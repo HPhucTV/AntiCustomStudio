@@ -4,10 +4,13 @@ import fsp from "node:fs/promises";
 import path from "node:path";
 import crypto from "node:crypto";
 import { pathToFileURL } from "node:url";
-import { createStore } from "./store.mjs";
+import { createStore, sanitizeConfigForClient } from "./store.mjs";
 import { createMediaManager } from "./media_manager.mjs";
 import { listThemes, listSurfaces, listFonts, buildThemeCss } from "./themes.mjs";
 import { collectTelemetry, getDefaultBrainDir } from "./telemetry.mjs";
+import { hashPin, verifyPin, validatePinFormat } from "./pin_auth.mjs";
+import { listLockLayouts, listFxTypes } from "./lock_catalog.mjs";
+import { triggerAudioNotification } from "./audio_notifier.mjs";
 
 const WEB_DIR = path.resolve(import.meta.dirname, "web");
 const STATIC_MIME = {
@@ -108,10 +111,12 @@ export async function startStudioServer({
       if (req.method === "GET" && pathname === "/api/config") {
         const cfg = store.getConfig();
         return sendJson(res, 200, {
-          ...cfg,
+          ...sanitizeConfigForClient(cfg),
           themes: listThemes(),
           surfaces: listSurfaces(),
           fonts: listFonts(),
+          lockLayouts: listLockLayouts(),
+          fxTypes: listFxTypes(),
           compiledCss: buildThemeCss(cfg.theme)
         });
       }
@@ -119,7 +124,7 @@ export async function startStudioServer({
       if (req.method === "PATCH" && pathname === "/api/config") {
         if (!isAuthorized(req)) return sendJson(res, 401, { error: "Unauthorized" });
         const body = await readJsonBody(req);
-        const updated = await store.patchConfig(body);
+        const updated = sanitizeConfigForClient(await store.patchConfig(body));
         broadcast("config:updated", updated);
         await cdpBridge?.pushDelta?.(updated);
         return sendJson(res, 200, updated);
@@ -127,7 +132,7 @@ export async function startStudioServer({
 
       if (req.method === "POST" && pathname === "/api/config/reset") {
         if (!isAuthorized(req)) return sendJson(res, 401, { error: "Unauthorized" });
-        const updated = await store.resetDefaults();
+        const updated = sanitizeConfigForClient(await store.resetDefaults());
         broadcast("config:updated", updated);
         await cdpBridge?.pushDelta?.(updated);
         return sendJson(res, 200, updated);
@@ -136,7 +141,7 @@ export async function startStudioServer({
       if (req.method === "POST" && pathname === "/api/profile/switch") {
         if (!isAuthorized(req)) return sendJson(res, 401, { error: "Unauthorized" });
         const body = await readJsonBody(req);
-        const updated = await store.switchProfile(body.profileId);
+        const updated = sanitizeConfigForClient(await store.switchProfile(body.profileId));
         broadcast("config:updated", updated);
         await cdpBridge?.pushDelta?.(updated);
         return sendJson(res, 200, updated);
@@ -146,9 +151,50 @@ export async function startStudioServer({
         if (!isAuthorized(req)) return sendJson(res, 401, { error: "Unauthorized" });
         const profileId = pathname.slice("/api/profile/".length);
         const body = await readJsonBody(req);
-        const updated = await store.updateProfile(profileId, body);
+        const updated = sanitizeConfigForClient(await store.updateProfile(profileId, body));
         broadcast("config:updated", updated);
         return sendJson(res, 200, updated);
+      }
+
+      if (req.method === "POST" && pathname === "/api/lock/pin") {
+        if (!isAuthorized(req)) return sendJson(res, 401, { error: "Unauthorized" });
+        const body = await readJsonBody(req);
+        if (body.clear === true) {
+          const updated = sanitizeConfigForClient(await store.setLockPinHashes("", ""));
+          broadcast("config:updated", updated);
+          return sendJson(res, 200, { ok: true, hasPin: false });
+        }
+        if (!validatePinFormat(body.pin)) {
+          return sendJson(res, 400, { error: "PIN must be 4 to 32 characters" });
+        }
+        const { pinHash, pinSalt } = hashPin(body.pin);
+        const updated = sanitizeConfigForClient(await store.setLockPinHashes(pinHash, pinSalt));
+        broadcast("config:updated", updated);
+        return sendJson(res, 200, { ok: true, hasPin: true });
+      }
+
+      if (req.method === "POST" && pathname === "/api/lock/verify") {
+        if (!isAuthorized(req)) return sendJson(res, 401, { error: "Unauthorized" });
+        const body = await readJsonBody(req);
+        const cfg = store.getConfig();
+        const valid = verifyPin(String(body.pin || ""), cfg.lockScreen?.pinHash, cfg.lockScreen?.pinSalt);
+        return sendJson(res, 200, { valid });
+      }
+
+      if (req.method === "POST" && pathname === "/api/audio/test") {
+        if (!isAuthorized(req)) return sendJson(res, 401, { error: "Unauthorized" });
+        const body = await readJsonBody(req);
+        const cfg = store.getConfig();
+        const testAudioCfg = {
+          ...cfg.audio,
+          enabled: true,
+          mode: body.mode || (cfg.audio.mode === "off" ? "tts" : cfg.audio.mode)
+        };
+        const result = triggerAudioNotification(testAudioCfg, {
+          text: body.text || cfg.audio.completionText,
+          dryRun: body.dryRun === true
+        });
+        return sendJson(res, 200, result);
       }
 
       if (req.method === "GET" && pathname === "/api/telemetry/summary") {

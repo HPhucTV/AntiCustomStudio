@@ -16,12 +16,19 @@ test("Studio Dashboard HTML/CSS/JS uses relative paths, 13 sidebar items, and ze
   assert.ok(html.includes("CÔNG CỤ"));
   assert.ok(html.includes("GIAO DIỆN"));
   assert.ok(html.includes("Tổng quan &amp; Token") || html.includes("Tổng quan & Token"));
+  assert.ok(html.includes('data-view="lockscreen">Màn hình đăng nhập</button>'));
+  assert.ok(html.includes('data-view="audio">Giọng đọc & Thông báo</button>') || html.includes('data-view="audio">Giọng đọc &amp; Thông báo</button>'));
 
   assert.ok(!css.includes(":has("));
   assert.ok(css.includes("agy-composer-pill"));
   assert.ok(css.includes("agy-prism-action"));
+  assert.ok(css.includes("lock-preview-stage"));
 
   assert.ok(js.includes("./api/telemetry/summary"));
+  assert.ok(js.includes("./api/lock/pin"));
+  assert.ok(js.includes("./api/audio/test"));
+  assert.ok(js.includes("renderLockScreenView"));
+  assert.ok(js.includes("renderAudioView"));
   assert.ok(js.includes("buildRadialContextSvg"));
   assert.ok(js.includes("escapeHtml"));
 });

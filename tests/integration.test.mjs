@@ -6,6 +6,7 @@ import path from "node:path";
 import { createStore } from "../sidecars/studio_hub/store.mjs";
 import { createMediaManager } from "../sidecars/studio_hub/media_manager.mjs";
 import { startStudioServer } from "../sidecars/studio_hub/server.mjs";
+import { handleStopHook } from "../hooks/stop_notify.mjs";
 
 test("end-to-end Phase 1 workflow: boot -> telemetry -> upload -> switch profile -> patch tokenPool", async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "acs-e2e-"));
@@ -69,5 +70,68 @@ test("end-to-end Phase 1 workflow: boot -> telemetry -> upload -> switch profile
     await srv.close();
     await fs.rm(dir, { recursive: true, force: true });
     await fs.rm(brainDir, { recursive: true, force: true });
+  }
+});
+
+test("end-to-end Phase 2 workflow: PIN set/verify -> lock layout -> audio test -> Stop hook debounce", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "acs-e2e-p2-"));
+  const store = await createStore(dir);
+  const media = await createMediaManager(dir);
+  const srv = await startStudioServer({ store, media, port: 0 });
+
+  try {
+    const base = `http://127.0.0.1:${srv.port}`;
+    const { sessionToken } = await (await fetch(`${base}/api/health`)).json();
+
+    const setPin = await fetch(`${base}/api/lock/pin`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${sessionToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ pin: "8842" })
+    });
+    assert.equal((await setPin.json()).hasPin, true);
+
+    const wrong = await (await fetch(`${base}/api/lock/verify`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${sessionToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ pin: "1111" })
+    })).json();
+    assert.equal(wrong.valid, false);
+
+    const right = await (await fetch(`${base}/api/lock/verify`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${sessionToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ pin: "8842" })
+    })).json();
+    assert.equal(right.valid, true);
+
+    await fetch(`${base}/api/config`, {
+      method: "PATCH",
+      headers: { Authorization: `Bearer ${sessionToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ lockScreen: { layoutId: "cyberpunk-hud", fxType: "aurora" } })
+    });
+
+    const cfg = await (await fetch(`${base}/api/config`)).json();
+    assert.equal(cfg.lockScreen.layoutId, "cyberpunk-hud");
+    assert.equal(cfg.lockScreen.pinHash, undefined);
+    assert.equal(cfg.lockScreen.hasPin, true);
+
+    const audioTest = await (await fetch(`${base}/api/audio/test`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${sessionToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ dryRun: true, text: "Phase 2 OK" })
+    })).json();
+    assert.equal(audioTest.triggered, true);
+
+    await handleStopHook({
+      payload: { conversationId: "c-p2", executionNum: 1, terminationReason: "NO_TOOL_CALL", fullyIdle: true },
+      dataDir: dir,
+      nowMs: 20000,
+      dryRun: true
+    });
+    const st = JSON.parse(await fs.readFile(path.join(dir, "stop_state.json"), "utf8"));
+    assert.equal(st.lastNotifiedAt, 20000);
+  } finally {
+    await srv.close();
+    await fs.rm(dir, { recursive: true, force: true });
   }
 });

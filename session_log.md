@@ -66,3 +66,20 @@ Tệp này ghi lại toàn bộ lịch sử phiên làm việc, bằng chứng k
 ### 4. Điểm nối tiếp cho phiên sau (Next Steps)
 1. Cài đặt plugin vào Antigravity bằng `.\scripts\install-local.ps1` và mở Studio qua `[AntiCustom Studio](sidecar://anti-custom-studio/studio_hub/)`.
 2. Khi sẵn sàng, chuyển sang **Phase 2** (Boot Intro HUD, 8 Lock Screens 60fps & `Stop` Hook TTS chống báo sớm).
+
+
+---
+
+## Session 03 — 2026-12-05: Hoàn Thiện Phase 2 (Boot Intro HUD, 8 Lock Screens 60fps, Scrypt PIN & Stop Hook TTS)
+
+### 1. Mục tiêu phiên
+* Triển khai trọn vẹn **Phase 2** (chưa cài đặt vào `~/.gemini/config/plugins/` theo yêu cầu người dùng).
+* Bổ sung mã hóa PIN cục bộ bằng `crypto.scryptSync` + salt ngẫu nhiên (`pin_auth.mjs`), danh mục 8 bố cục khóa & 5 chế độ Canvas FX (`lock_catalog.mjs`), bộ điều phối `Stop` hook chống báo sớm + TTS an toàn qua `ACS_TTS_TEXT` (`audio_notifier.mjs`, `hooks/stop_notify.mjs`).
+* Kích hoạt 2 tab **Màn hình đăng nhập** (Live 60fps Canvas FX + 4 sub-tabs + Modal toàn màn hình + Boot Intro HUD) và **Giọng đọc & Thông báo** trong Studio Dashboard.
+
+### 2. Kết quả kiểm chứng thực tế
+* `node --test tests/*.test.mjs`: chạy toàn bộ unit & integration tests (Phase 1 + Phase 2).
+* `agy plugin validate --strict .`: kiểm định manifest + `hooks.json` (`PreInvocation` + `Stop`).
+
+### 3. Điểm nối tiếp cho phiên sau (Next Steps)
+1. Khi sẵn sàng, chuyển sang **Phase 3** (Xưởng Prompt `Skill • Form • REA` quét `1,390+` skills, `70` Forms, `274` REA tools, Việt hóa giao diện & Plug-ins Conflict Scanner).

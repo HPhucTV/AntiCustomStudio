@@ -40,14 +40,21 @@ test("sidecar.json configures AUX_PANE web UI", async () => {
   assert.equal(parsed.ui_config?.views?.[0]?.entrypoint, "SIDECAR_UI_ENTRYPOINT_AUX_PANE");
 });
 
-test("hooks.json uses flat PreInvocation handler array at plugin root", async () => {
+test("hooks.json uses flat PreInvocation and Stop handler arrays at plugin root", async () => {
   const raw = await fs.readFile(path.join(ROOT, "hooks.json"), "utf8");
   const parsed = JSON.parse(raw);
   const pre = parsed["token-budget-guard"]?.PreInvocation;
+  const stop = parsed["audio-stop-notifier"]?.Stop;
 
   assert.ok(Array.isArray(pre));
   assert.equal(pre.length, 1);
   assert.equal(pre[0].type, "command");
   assert.equal(pre[0].matcher, undefined);
   assert.equal(pre[0].hooks, undefined);
+
+  assert.ok(Array.isArray(stop));
+  assert.equal(stop.length, 1);
+  assert.equal(stop[0].type, "command");
+  assert.equal(stop[0].matcher, undefined);
+  assert.equal(stop[0].hooks, undefined);
 });

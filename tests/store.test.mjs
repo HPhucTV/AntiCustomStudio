@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { createStore } from "../sidecars/studio_hub/store.mjs";
+import { createStore, sanitizeConfigForClient } from "../sidecars/studio_hub/store.mjs";
 
 async function makeTempDir() {
   return fs.mkdtemp(path.join(os.tmpdir(), "acs-store-"));
@@ -52,5 +52,28 @@ test("store switches U1-U8 profile and recovers from corrupt JSON", async () => 
 
   const files = await fs.readdir(dir);
   assert.ok(files.some((f) => f.startsWith("studio_config.corrupt.")));
+  await fs.rm(dir, { recursive: true, force: true });
+});
+
+test("store manages lockScreen/audio defaults and strips pinHash/pinSalt for clients", async () => {
+  const dir = await makeTempDir();
+  const store = await createStore(dir);
+  const initial = store.getConfig();
+
+  assert.equal(initial.lockScreen.layoutId, "macos-frosted");
+  assert.equal(initial.lockScreen.fxType, "neon_rain");
+  assert.equal(initial.audio.mode, "tts");
+  assert.equal(sanitizeConfigForClient(initial).lockScreen.hasPin, false);
+
+  await store.patchConfig({ lockScreen: { pinHash: "evil", pinSalt: "evil", fxType: "aurora" } });
+  assert.equal(store.getConfig().lockScreen.pinHash, "");
+  assert.equal(store.getConfig().lockScreen.fxType, "aurora");
+
+  await store.setLockPinHashes("abc123", "salt456");
+  const clientView = sanitizeConfigForClient(store.getConfig());
+  assert.equal(clientView.lockScreen.hasPin, true);
+  assert.equal(clientView.lockScreen.pinHash, undefined);
+  assert.equal(clientView.lockScreen.pinSalt, undefined);
+
   await fs.rm(dir, { recursive: true, force: true });
 });

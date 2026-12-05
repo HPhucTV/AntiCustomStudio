@@ -1,12 +1,14 @@
 import { mountTokenBar } from "./token_bar.js";
+import { createLockScreenController } from "./lockscreen.js";
 
 const STYLE_ATTR = "data-anticustom-studio";
 
-export function createRuntimeEngine(doc = document) {
+export function createRuntimeEngine(doc = document, { onVerifyPin } = {}) {
   let videoEl = null;
   let styleEl = null;
   let auroraEl = null;
   let tokenBarHandle = null;
+  const lockController = createLockScreenController(doc, { onVerifyPin });
 
   function onVisibilityChange() {
     if (!videoEl) return;
@@ -64,8 +66,10 @@ export function createRuntimeEngine(doc = document) {
       }
       return tokenBarHandle;
     },
+    lockController,
     teardown() {
       doc.removeEventListener("visibilitychange", onVisibilityChange);
+      lockController.teardown();
       tokenBarHandle?.unmount?.();
       tokenBarHandle = null;
       doc.documentElement.removeAttribute("data-acs-theme");

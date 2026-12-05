@@ -3,6 +3,15 @@ let state = null;
 let mediaItems = [];
 let telemetry = null;
 let activeView = "themes";
+let activeLockSubTab = 1;
+let lockCleanup = null;
+
+function stopLockTimers() {
+  if (lockCleanup) {
+    lockCleanup();
+    lockCleanup = null;
+  }
+}
 
 function escapeHtml(str) {
   return String(str ?? "")
@@ -417,7 +426,465 @@ function renderProfilesView(container) {
   });
 }
 
+function renderLockCardMarkup(lockCfg, profile, hasPin, timeStr) {
+  const layoutId = lockCfg.layoutId || "macos-frosted";
+  const greeting = escapeHtml(lockCfg.greetingOverride || profile?.greeting || "Chào mừng chủ nhân về nhà");
+  const title = escapeHtml(profile?.studioTitle || "AntiCustom Studio");
+  const op = escapeHtml(profile?.operatorId || "#0042");
+  const pinInput = hasPin
+    ? `<input id="previewPinInput" type="password" placeholder="Nhập mã PIN..." style="width:100%;padding:7px 12px;border-radius:999px;background:rgba(9,11,16,0.72);border:1px solid rgba(255,255,255,0.18);color:#fff;text-align:center;font-size:12px;" />`
+    : `<div class="muted" style="font-size:11px;">Không yêu cầu PIN</div>`;
+  const btn = `<button class="btn" id="previewUnlockBtn" style="width:100%;border-radius:999px;background:linear-gradient(90deg,#6366f1,#ec4899);">Đăng nhập & Mở khóa</button>`;
+
+  if (layoutId === "split-studio-pro") {
+    return `<div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;width:min(480px,92%);padding:16px;border-radius:16px;background:rgba(13,17,25,0.78);border:1px solid rgba(255,255,255,0.16);backdrop-filter:blur(${lockCfg.blurPx ?? 14}px);">
+      <div style="display:flex;flex-direction:column;justify-content:center;border-right:1px solid rgba(255,255,255,0.1);padding-right:12px;">
+        <div id="liveLockClock" style="font-size:28px;font-weight:300;">${timeStr}</div>
+        <small class="muted">${title} • ${op}</small>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:8px;justify-content:center;">
+        <strong style="font-size:12.5px;">${greeting}</strong>
+        ${pinInput}
+        ${btn}
+      </div>
+    </div>`;
+  }
+
+  if (layoutId === "terminal-tty") {
+    return `<div style="width:min(360px,90%);padding:14px 16px;border-radius:10px;background:rgba(5,10,8,0.88);border:1px solid rgba(34,197,94,0.45);font-family:monospace;color:#4ade80;display:flex;flex-direction:column;gap:7px;">
+      <div id="liveLockClock" style="font-size:11px;opacity:.8;">TTY1 • ${timeStr} • ${title}</div>
+      <div style="font-size:12px;">op@${op}:~$ ${greeting}</div>
+      ${pinInput}
+      ${btn}
+    </div>`;
+  }
+
+  const cardBorder = layoutId === "cyberpunk-hud"
+    ? "border:1px solid rgba(56,189,248,0.55);clip-path:polygon(12px 0,100% 0,100% calc(100% - 12px),calc(100% - 12px) 100%,0 100%,0 12px);"
+    : layoutId === "tokyo-neon-grid"
+      ? "border:1px solid rgba(192,132,252,0.55);"
+      : "border:1px solid rgba(255,255,255,0.20);";
+
+  return `<div style="width:min(290px,88%);padding:16px 18px;border-radius:16px;${cardBorder}background:rgba(15,19,30,0.68);backdrop-filter:blur(${lockCfg.blurPx ?? 14}px);text-align:center;display:flex;flex-direction:column;gap:8px;">
+    <div id="liveLockClock" style="font-size:28px;font-weight:300;letter-spacing:1px;">${timeStr}</div>
+    <small class="muted">${greeting}</small>
+    ${pinInput}
+    ${btn}
+  </div>`;
+}
+
+function startPreviewCanvasFx(canvas, fxType, fxDensity) {
+  if (!canvas || !canvas.getContext || fxType === "none") return () => {};
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return () => {};
+  const count = fxDensity === "high" ? 64 : fxDensity === "low" ? 20 : 40;
+  const pts = Array.from({ length: count }, (_, i) => ({
+    x: (i * 89) % 1000,
+    y: (i * 47) % 400,
+    s: 1.1 + (i % 4) * 0.55,
+    r: 1.4 + (i % 3) * 0.7
+  }));
+  let raf = 0;
+  let dead = false;
+  const draw = () => {
+    if (dead) return;
+    if (!document.hidden) {
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width > 0 && canvas.width !== Math.round(rect.width)) {
+        canvas.width = Math.round(rect.width);
+        canvas.height = Math.round(rect.height);
+      }
+      const w = canvas.width || 600;
+      const h = canvas.height || 245;
+      ctx.clearRect(0, 0, w, h);
+      for (const p of pts) {
+        const px = (p.x / 1000) * w;
+        p.y = (p.y + p.s) % (h + 18);
+        if (fxType === "neon_rain" || fxType === "matrix") {
+          ctx.strokeStyle = fxType === "matrix" ? "rgba(74,222,128,0.45)" : "rgba(56,189,248,0.45)";
+          ctx.lineWidth = p.r * 0.65;
+          ctx.beginPath();
+          ctx.moveTo(px, p.y);
+          ctx.lineTo(px, p.y + 12);
+          ctx.stroke();
+        } else {
+          ctx.fillStyle = fxType === "aurora" ? "rgba(52,211,153,0.42)" : "rgba(192,132,252,0.42)";
+          ctx.beginPath();
+          ctx.arc(px, p.y, p.r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+    raf = requestAnimationFrame(draw);
+  };
+  raf = requestAnimationFrame(draw);
+  return () => {
+    dead = true;
+    if (raf) cancelAnimationFrame(raf);
+  };
+}
+
+function openFullscreenLockModal({ mode = "lock" } = {}) {
+  const existing = document.getElementById("acsFullscreenModal");
+  if (existing) existing.remove();
+  const modal = document.createElement("div");
+  modal.id = "acsFullscreenModal";
+  modal.className = "lock-fullscreen-modal";
+
+  const lockCfg = state.lockScreen;
+  const profile = state.profiles[state.activeProfileId];
+  const activeLockMedia = mediaItems.find((m) => m.id === state.media.lockScreenId) || mediaItems.find((m) => m.id === state.media.activeId);
+  const bgLayer = activeLockMedia
+    ? activeLockMedia.kind === "video"
+      ? `<video class="agy-preview-video" src="./media/user/${encodeURIComponent(activeLockMedia.filename)}" autoplay loop muted playsinline style="opacity:.7"></video>`
+      : `<img class="agy-preview-video" src="./media/user/${encodeURIComponent(activeLockMedia.filename)}" alt="" style="opacity:.7" />`
+    : "";
+
+  if (mode === "hud") {
+    modal.innerHTML = `
+      ${bgLayer}
+      <div style="position:relative;z-index:2;width:min(760px,92%);padding:28px;border-radius:16px;background:rgba(9,11,16,0.86);border:1px solid rgba(56,189,248,0.35);text-align:center;display:flex;flex-direction:column;gap:14px;">
+        <div style="display:flex;justify-content:space-between;font-size:11px;color:#f59e0b;letter-spacing:.12em;">
+          <span>${escapeHtml(profile.studioTitle.toUpperCase())}</span>
+          <button class="btn-ghost" id="hudCloseBtn">BỎ QUA ▸</button>
+        </div>
+        <h2 style="margin:8px 0 0;letter-spacing:.12em;">YÊU CẦU QUYỀN TRUY CẬP</h2>
+        <small style="color:#f59e0b;letter-spacing:.18em;">ACCESS PERMISSION • ${escapeHtml(profile.operatorId)}</small>
+        <div><button class="btn" id="hudGrantBtn" style="padding:10px 26px;">CẤP QUYỀN &nbsp; GRANT ACCESS</button></div>
+        <small class="muted">[ 01 / 06 ] AUTHORIZATION • ID CONFIRMED : ${escapeHtml(profile.operatorId)}</small>
+      </div>`;
+    document.body.appendChild(modal);
+    document.getElementById("hudCloseBtn").onclick = () => modal.remove();
+    document.getElementById("hudGrantBtn").onclick = () => modal.remove();
+    return;
+  }
+
+  modal.innerHTML = `
+    ${bgLayer}
+    <canvas id="modalFxCanvas" class="lock-preview-canvas"></canvas>
+    <button class="btn-ghost lock-modal-close" id="closeLockModalBtn">Đóng xem thử</button>
+    <div style="position:relative;z-index:2;display:flex;flex-direction:column;align-items:center;gap:10px;width:100%;">
+      ${renderLockCardMarkup(lockCfg, profile, lockCfg.hasPin, new Date().toTimeString().slice(0, 8))}
+      <div id="modalPinStatus" class="muted" style="font-size:12px;"></div>
+    </div>`;
+  document.body.appendChild(modal);
+  const stopFx = startPreviewCanvasFx(document.getElementById("modalFxCanvas"), lockCfg.fxType, lockCfg.fxDensity);
+  const close = () => {
+    stopFx();
+    modal.remove();
+  };
+  document.getElementById("closeLockModalBtn").onclick = close;
+  modal.querySelector("#previewUnlockBtn").onclick = async () => {
+    if (!lockCfg.hasPin) return close();
+    const pin = modal.querySelector("#previewPinInput")?.value || "";
+    const res = await api("./api/lock/verify", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ pin })
+    });
+    if (res.valid) close();
+    else document.getElementById("modalPinStatus").textContent = "Mã PIN không đúng.";
+  };
+}
+
+function renderLockScreenView(container) {
+  const lockCfg = state.lockScreen;
+  const profile = state.profiles[state.activeProfileId];
+  const lockMedia = mediaItems.find((m) => m.id === state.media.lockScreenId);
+  const previewMedia = lockMedia || mediaItems.find((m) => m.id === state.media.activeId);
+  const layoutMeta = state.lockLayouts.find((l) => l.id === lockCfg.layoutId) || state.lockLayouts[0];
+
+  const bgTag = previewMedia
+    ? previewMedia.kind === "video"
+      ? `<video class="agy-preview-video" src="./media/user/${encodeURIComponent(previewMedia.filename)}" autoplay loop muted playsinline style="opacity:.65"></video>`
+      : `<img class="agy-preview-video" src="./media/user/${encodeURIComponent(previewMedia.filename)}" alt="" style="opacity:.65" />`
+    : "";
+
+  let subTabHtml = "";
+  if (activeLockSubTab === 1) {
+    subTabHtml = `
+      <div class="section-header">
+        <strong>8 Bố Cục Màn Hình Đăng Nhập</strong>
+        <button class="btn-ghost" id="syncThemeLayoutBtn">Đồng bộ từ Theme chính</button>
+      </div>
+      <div class="card-grid">
+        ${state.lockLayouts.map((l) => `
+          <div class="card ${lockCfg.layoutId === l.id ? "selected" : ""}">
+            <strong>${escapeHtml(l.name)}</strong>
+            <small class="muted">${escapeHtml(l.description)}</small>
+            <button class="btn" data-lock-layout="${l.id}">${lockCfg.layoutId === l.id ? "Đang chọn" : "Áp dụng"}</button>
+          </div>
+        `).join("")}
+      </div>`;
+  } else if (activeLockSubTab === 2) {
+    subTabHtml = `
+      <div class="card-grid">
+        ${mediaItems.length === 0 ? `<div class="card"><span class="muted">Chưa có tệp Media. Hãy tải ảnh/video ở mục "Ảnh nền & Video".</span></div>` : ""}
+        ${mediaItems.map((m) => `
+          <div class="card ${state.media.lockScreenId === m.id ? "selected" : ""}">
+            <strong>${escapeHtml(m.title)}</strong>
+            <small class="muted">${m.kind.toUpperCase()}</small>
+            <button class="btn" data-set-lock-media="${m.id}">${state.media.lockScreenId === m.id ? "Đang khóa nền riêng" : "Đặt làm nền Đ.Nhập"}</button>
+          </div>
+        `).join("")}
+      </div>`;
+  } else if (activeLockSubTab === 3) {
+    subTabHtml = `
+      <div class="card controls-grid">
+        <label class="field">
+          <span>Hiệu ứng hạt Canvas 60fps</span>
+          <select id="lockFxSelect">
+            ${state.fxTypes.map((f) => `<option value="${f.id}" ${lockCfg.fxType === f.id ? "selected" : ""}>${escapeHtml(f.name)}</option>`).join("")}
+          </select>
+        </label>
+        <label class="field">
+          <span>Mật độ hạt</span>
+          <select id="lockDensitySelect">
+            <option value="low" ${lockCfg.fxDensity === "low" ? "selected" : ""}>Thấp (Tiết kiệm GPU)</option>
+            <option value="medium" ${lockCfg.fxDensity === "medium" ? "selected" : ""}>Trung bình (60fps)</option>
+            <option value="high" ${lockCfg.fxDensity === "high" ? "selected" : ""}>Cao (Dày đặc)</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Độ nhòe kính mờ (${lockCfg.blurPx ?? 14}px)</span>
+          <input type="range" id="lockBlurRange" min="0" max="24" value="${lockCfg.blurPx ?? 14}" />
+        </label>
+        <label class="field">
+          <span>Màn hình chào Boot Intro HUD</span>
+          <select id="bootHudSelect">
+            <option value="on" ${lockCfg.showBootHud ? "selected" : ""}>Bật khi khởi động</option>
+            <option value="off" ${!lockCfg.showBootHud ? "selected" : ""}>Tắt</option>
+          </select>
+        </label>
+      </div>`;
+  } else {
+    subTabHtml = `
+      <div class="card controls-grid">
+        <label class="field">
+          <span>Lời chào riêng màn hình khóa</span>
+          <input type="text" id="lockGreetingInput" value="${escapeHtml(lockCfg.greetingOverride || "")}" placeholder="Để trống = dùng theo hồ sơ U1–U8" />
+        </label>
+        <label class="field">
+          <span>Phím tắt khóa nhanh</span>
+          <input type="text" value="${escapeHtml(lockCfg.shortcut || "Ctrl+Shift+L")}" disabled />
+        </label>
+        <div style="display:flex;align-items:flex-end;">
+          <button class="btn" id="saveLockTextBtn">Lưu lời chào</button>
+        </div>
+      </div>
+      <div class="card controls-grid">
+        <label class="field">
+          <span>Đặt mã PIN cục bộ (4–32 ký tự • Lớp khóa UI)</span>
+          <input type="text" id="newLockPinInput" placeholder="${lockCfg.hasPin ? "Đã bật PIN (nhập PIN mới để đổi)" : "Nhập mã PIN mới..."}" />
+        </label>
+        <div style="display:flex;align-items:flex-end;gap:8px;">
+          <button class="btn" id="savePinBtn">Lưu mã PIN (scrypt)</button>
+          ${lockCfg.hasPin ? `<button class="btn-ghost" id="clearPinBtn">Gỡ mã PIN</button>` : ""}
+        </div>
+      </div>`;
+  }
+
+  container.innerHTML = `
+    <div class="section-header">
+      <div>
+        <h2>Màn hình đăng nhập & Boot Intro HUD</h2>
+        <span class="muted">Xem trước trực tiếp 60fps có Video + Hiệu ứng hạt Canvas thật</span>
+      </div>
+      <div class="pill-row">
+        <button class="btn" id="openLockFullscreenBtn">Xem thử toàn màn hình</button>
+        <button class="btn-ghost" id="testBootHudBtn">Test Boot HUD</button>
+        <button class="btn-ghost" id="resetLockDefaultBtn">Mặc định</button>
+      </div>
+    </div>
+
+    <div class="lock-preview-stage">
+      ${bgTag}
+      <canvas id="lockPreviewCanvas" class="lock-preview-canvas"></canvas>
+      <span class="lock-preview-badge-tl">Xem trước • ${escapeHtml(layoutMeta.name)}</span>
+      <span class="lock-preview-badge-tr">FX: ${escapeHtml(lockCfg.fxType)}</span>
+      <div class="lock-card-slot">
+        ${renderLockCardMarkup(lockCfg, profile, lockCfg.hasPin, new Date().toTimeString().slice(0, 8))}
+      </div>
+    </div>
+
+    ${lockMedia ? `
+      <div class="lock-override-banner">
+        <span>Đang khóa nền riêng: <b>${escapeHtml(lockMedia.filename)}</b> (ưu tiên đè lên nền mặc định)</span>
+        <button class="btn-ghost" id="clearLockMediaBtn">Gỡ nền riêng</button>
+      </div>` : ""}
+
+    <div class="subtab-bar">
+      <button class="pill-btn ${activeLockSubTab === 1 ? "active" : ""}" data-lock-tab="1">1. Bố cục & Combo (8)</button>
+      <button class="pill-btn ${activeLockSubTab === 2 ? "active" : ""}" data-lock-tab="2">2. Nền riêng & Video/Ảnh</button>
+      <button class="pill-btn ${activeLockSubTab === 3 ? "active" : ""}" data-lock-tab="3">3. Hiệu ứng hạt & Kính mờ</button>
+      <button class="pill-btn ${activeLockSubTab === 4 ? "active" : ""}" data-lock-tab="4">4. Nội dung, Âm thanh & Khóa</button>
+    </div>
+    ${subTabHtml}`;
+
+  const stopFx = startPreviewCanvasFx(document.getElementById("lockPreviewCanvas"), lockCfg.fxType, lockCfg.fxDensity);
+  const clockTimer = setInterval(() => {
+    const el = document.getElementById("liveLockClock");
+    if (el) el.textContent = new Date().toTimeString().slice(0, 8);
+  }, 1000);
+  lockCleanup = () => {
+    stopFx();
+    clearInterval(clockTimer);
+  };
+
+  container.querySelectorAll("[data-lock-tab]").forEach((b) => {
+    b.onclick = () => {
+      activeLockSubTab = Number(b.dataset.lockTab);
+      render();
+    };
+  });
+  document.getElementById("openLockFullscreenBtn").onclick = () => openFullscreenLockModal({ mode: "lock" });
+  document.getElementById("testBootHudBtn").onclick = () => openFullscreenLockModal({ mode: "hud" });
+  document.getElementById("resetLockDefaultBtn").onclick = async () => {
+    await api("./api/config", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ lockScreen: { layoutId: "macos-frosted", fxType: "neon_rain", fxDensity: "medium", blurPx: 14, showBootHud: true, greetingOverride: "" } })
+    });
+    await refresh();
+  };
+  document.getElementById("clearLockMediaBtn")?.addEventListener("click", async () => {
+    await api("./api/config", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ media: { lockScreenId: null } }) });
+    await refresh();
+  });
+
+  container.querySelectorAll("[data-lock-layout]").forEach((b) => {
+    b.onclick = async () => {
+      await api("./api/config", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lockScreen: { layoutId: b.dataset.lockLayout } }) });
+      await refresh();
+    };
+  });
+  document.getElementById("syncThemeLayoutBtn")?.addEventListener("click", async () => {
+    await api("./api/config", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lockScreen: { layoutId: "github-theme-sync" } }) });
+    await refresh();
+  });
+  container.querySelectorAll("[data-set-lock-media]").forEach((b) => {
+    b.onclick = async () => {
+      await api("./api/config", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ media: { lockScreenId: b.dataset.setLockMedia } }) });
+      await refresh();
+    };
+  });
+  document.getElementById("lockFxSelect")?.addEventListener("change", async (e) => {
+    await api("./api/config", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lockScreen: { fxType: e.target.value } }) });
+    await refresh();
+  });
+  document.getElementById("lockDensitySelect")?.addEventListener("change", async (e) => {
+    await api("./api/config", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lockScreen: { fxDensity: e.target.value } }) });
+    await refresh();
+  });
+  document.getElementById("lockBlurRange")?.addEventListener("change", async (e) => {
+    await api("./api/config", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lockScreen: { blurPx: Number(e.target.value) } }) });
+    await refresh();
+  });
+  document.getElementById("bootHudSelect")?.addEventListener("change", async (e) => {
+    await api("./api/config", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lockScreen: { showBootHud: e.target.value === "on" } }) });
+    await refresh();
+  });
+  document.getElementById("saveLockTextBtn")?.addEventListener("click", async () => {
+    await api("./api/config", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lockScreen: { greetingOverride: document.getElementById("lockGreetingInput").value } }) });
+    await refresh();
+  });
+  document.getElementById("savePinBtn")?.addEventListener("click", async () => {
+    const pin = document.getElementById("newLockPinInput").value;
+    await api("./api/lock/pin", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pin }) });
+    await refresh();
+  });
+  document.getElementById("clearPinBtn")?.addEventListener("click", async () => {
+    await api("./api/lock/pin", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ clear: true }) });
+    await refresh();
+  });
+}
+
+function renderAudioView(container) {
+  const a = state.audio;
+  container.innerHTML = `
+    <div class="section-header">
+      <div>
+        <h2>Giọng đọc & Thông báo (Stop Hook)</h2>
+        <span class="muted">Thông báo khi Agent hoàn tất thực sự (có debounce chống báo sớm subagent)</span>
+      </div>
+      <button class="btn" id="testAudioBtn">Thử thông báo ngay</button>
+    </div>
+    <div class="card controls-grid">
+      <label class="field">
+        <span>Chế độ thông báo</span>
+        <select id="audioModeSelect">
+          <option value="tts" ${a.enabled && a.mode === "tts" ? "selected" : ""}>Giọng đọc TTS (Windows System.Speech)</option>
+          <option value="beep" ${a.enabled && a.mode === "beep" ? "selected" : ""}>Âm báo hệ thống (System Beep)</option>
+          <option value="off" ${!a.enabled || a.mode === "off" ? "selected" : ""}>Tắt hoàn toàn</option>
+        </select>
+      </label>
+      <label class="field">
+        <span>Câu đọc khi hoàn thành</span>
+        <input type="text" id="audioCompleteText" value="${escapeHtml(a.completionText)}" />
+      </label>
+      <label class="field">
+        <span>Câu đọc khi gặp lỗi</span>
+        <input type="text" id="audioErrorText" value="${escapeHtml(a.errorText)}" />
+      </label>
+      <label class="field">
+        <span>Âm lượng (${a.volume}%)</span>
+        <input type="range" id="audioVolumeRange" min="0" max="100" value="${a.volume}" />
+      </label>
+      <label class="field">
+        <span>Tốc độ đọc (${a.voiceRate})</span>
+        <input type="range" id="audioRateRange" min="-5" max="5" value="${a.voiceRate}" />
+      </label>
+      <label class="field">
+        <span>Debounce chống báo trùng (ms)</span>
+        <input type="number" id="audioDebounceInput" min="0" max="15000" step="250" value="${a.debounceMs}" />
+      </label>
+      <label class="field">
+        <span>Thông báo khi tác vụ lỗi</span>
+        <select id="audioErrorSelect">
+          <option value="on" ${a.notifyOnError ? "selected" : ""}>Có</option>
+          <option value="off" ${!a.notifyOnError ? "selected" : ""}>Không</option>
+        </select>
+      </label>
+      <div style="display:flex;align-items:flex-end;">
+        <button class="btn" id="saveAudioBtn">Lưu cấu hình âm thanh</button>
+      </div>
+    </div>
+    <div id="audioStatusMsg" class="muted"></div>`;
+
+  document.getElementById("saveAudioBtn").onclick = async () => {
+    const modeVal = document.getElementById("audioModeSelect").value;
+    await api("./api/config", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        audio: {
+          enabled: modeVal !== "off",
+          mode: modeVal,
+          completionText: document.getElementById("audioCompleteText").value,
+          errorText: document.getElementById("audioErrorText").value,
+          volume: Number(document.getElementById("audioVolumeRange").value),
+          voiceRate: Number(document.getElementById("audioRateRange").value),
+          debounceMs: Number(document.getElementById("audioDebounceInput").value),
+          notifyOnError: document.getElementById("audioErrorSelect").value === "on"
+        }
+      })
+    });
+    await refresh();
+  };
+  document.getElementById("testAudioBtn").onclick = async () => {
+    const res = await api("./api/audio/test", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: document.getElementById("audioCompleteText").value })
+    });
+    document.getElementById("audioStatusMsg").textContent = res.triggered
+      ? `Đã kích hoạt thông báo (${res.dryRun ? "chế độ mô phỏng" : "Windows audio"}).`
+      : "Thông báo đang tắt.";
+  };
+}
+
 function render() {
+  stopLockTimers();
   applyStudioPreviewVariables();
   const container = document.getElementById("viewContainer");
   const profile = state.profiles[state.activeProfileId];
@@ -432,12 +899,14 @@ function render() {
   if (activeView === "themes") return renderThemesView(container);
   if (activeView === "overview") return renderOverviewTelemetryView(container);
   if (activeView === "media") return renderMediaView(container);
+  if (activeView === "lockscreen") return renderLockScreenView(container);
+  if (activeView === "audio") return renderAudioView(container);
   if (activeView === "profiles") return renderProfilesView(container);
 
   container.innerHTML = `
     <div class="card">
-      <h3>Phân hệ thuộc lộ trình Phase 2–4</h3>
-      <p class="muted">Đã có đặc tả kiến trúc & kỹ thuật đầy đủ trong thư mục <code>docs/</code>. Giao diện Phase 1 đang hoạt động cho: <b>Chủ đề & Màu sắc (Prism Aurora)</b>, <b>Tổng quan & Token 5h</b>, <b>Ảnh nền & Video</b>, và <b>Cá nhân hóa (U1–U8)</b>.</p>
+      <h3>Phân hệ thuộc lộ trình Phase 3–4</h3>
+      <p class="muted">Đã có đặc tả kiến trúc & kỹ thuật đầy đủ trong thư mục <code>docs/</code>. Hiện đã hoạt động: <b>Chủ đề & Màu sắc</b>, <b>Tổng quan & Token 5h</b>, <b>Ảnh nền & Video</b>, <b>Màn hình đăng nhập (8 bố cục + Boot HUD)</b>, <b>Giọng đọc & Thông báo</b>, và <b>Cá nhân hóa (U1–U8)</b>.</p>
     </div>`;
 }
 

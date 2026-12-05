@@ -28,7 +28,9 @@ flowchart LR
 
 ---
 
-## 3. Phase 2 — Intro HUD, 8 Lock Screens 60fps & Giọng đọc Hooks
+## 3. Phase 2 — Intro HUD, 8 Lock Screens 60fps & Giọng đọc Hooks (ĐÃ HOÀN THÀNH)
+
+* **Trạng thái:** **ĐÃ HOÀN THÀNH** (`pin_auth.mjs`, `lock_catalog.mjs`, `audio_notifier.mjs`, `hooks/stop_notify.mjs`, `runtime/lockscreen.js`, Studio UI)
 
 * **Mục tiêu:** Hoàn thiện lớp trải nghiệm thị giác mở khóa và thông báo âm thanh thông minh.
 * **Các mốc công việc & Tệp mục tiêu:**

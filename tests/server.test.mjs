@@ -69,6 +69,42 @@ test("server enforces Bearer token, Origin guard, Range 206, and telemetry API",
     assert.equal(rangeRes.status, 206);
     assert.equal(rangeRes.headers.get("content-range"), "bytes 4-9/16");
     assert.equal(await rangeRes.text(), "456789");
+
+    // Lock PIN set/verify/clear & sanitized config check
+    const setPin = await fetch(`${base}/api/lock/pin`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${srv.sessionToken}` },
+      body: JSON.stringify({ pin: "2026" })
+    });
+    assert.equal((await setPin.json()).hasPin, true);
+
+    const cfgAfterPin = await (await fetch(`${base}/api/config`)).json();
+    assert.equal(cfgAfterPin.lockScreen.hasPin, true);
+    assert.equal(cfgAfterPin.lockScreen.pinHash, undefined);
+    assert.equal(cfgAfterPin.lockLayouts.length, 8);
+
+    const badPin = await (await fetch(`${base}/api/lock/verify`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${srv.sessionToken}` },
+      body: JSON.stringify({ pin: "0000" })
+    })).json();
+    assert.equal(badPin.valid, false);
+
+    const goodPin = await (await fetch(`${base}/api/lock/verify`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${srv.sessionToken}` },
+      body: JSON.stringify({ pin: "2026" })
+    })).json();
+    assert.equal(goodPin.valid, true);
+
+    // Audio test dryRun
+    const audioRes = await (await fetch(`${base}/api/audio/test`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${srv.sessionToken}` },
+      body: JSON.stringify({ dryRun: true, text: "Test OK" })
+    })).json();
+    assert.equal(audioRes.triggered, true);
+    assert.equal(audioRes.dryRun, true);
   } finally {
     await srv.close();
     await fs.rm(dir, { recursive: true, force: true });

@@ -50,8 +50,41 @@ export function createDefaultConfig() {
       softGateEnabled: false,
       softGateMode: "warn",
       showInlineBar: true
+    },
+    lockScreen: {
+      enabled: true,
+      showBootHud: true,
+      layoutId: "macos-frosted",
+      fxType: "neon_rain",
+      fxDensity: "medium",
+      blurPx: 14,
+      shortcut: "Ctrl+Shift+L",
+      greetingOverride: "",
+      pinHash: "",
+      pinSalt: ""
+    },
+    audio: {
+      enabled: true,
+      mode: "tts",
+      completionText: "Tác vụ đã hoàn tất.",
+      errorText: "Phát hiện lỗi trong tác vụ.",
+      notifyOnError: true,
+      volume: 80,
+      voiceRate: 0,
+      debounceMs: 1500
     }
   };
+}
+
+export function sanitizeConfigForClient(cfg) {
+  const out = structuredClone(cfg);
+  const hasPin = Boolean(out.lockScreen?.pinHash && out.lockScreen?.pinSalt);
+  if (out.lockScreen) {
+    delete out.lockScreen.pinHash;
+    delete out.lockScreen.pinSalt;
+    out.lockScreen.hasPin = hasPin;
+  }
+  return out;
 }
 
 function deepMerge(target, source) {
@@ -109,7 +142,18 @@ export async function createStore(dataDir) {
       return structuredClone(config);
     },
     async patchConfig(partial) {
-      config = deepMerge(config, partial);
+      const sanitizedPartial = structuredClone(partial || {});
+      if (sanitizedPartial.lockScreen) {
+        delete sanitizedPartial.lockScreen.pinHash;
+        delete sanitizedPartial.lockScreen.pinSalt;
+      }
+      config = deepMerge(config, sanitizedPartial);
+      await writeAtomicJson(configPath, config);
+      return structuredClone(config);
+    },
+    async setLockPinHashes(pinHash, pinSalt) {
+      config.lockScreen.pinHash = String(pinHash || "");
+      config.lockScreen.pinSalt = String(pinSalt || "");
       await writeAtomicJson(configPath, config);
       return structuredClone(config);
     },
@@ -131,6 +175,7 @@ export async function createStore(dataDir) {
       config.theme.surfaceMode = p.surfaceMode;
       config.theme.fontId = p.fontId;
       config.media.activeId = p.wallpaperId;
+      config.lockScreen.layoutId = p.lockLayoutId || "macos-frosted";
       await writeAtomicJson(configPath, config);
       return structuredClone(config);
     },
