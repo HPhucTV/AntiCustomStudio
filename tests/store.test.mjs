@@ -63,6 +63,8 @@ test("store manages lockScreen/audio defaults and strips pinHash/pinSalt for cli
   assert.equal(initial.lockScreen.layoutId, "macos-frosted");
   assert.equal(initial.lockScreen.fxType, "neon_rain");
   assert.equal(initial.audio.mode, "tts");
+  assert.equal(initial.promptStudio.selectedReaProfileId, "mobile-android");
+  assert.equal(initial.i18n.enabled, false);
   assert.equal(sanitizeConfigForClient(initial).lockScreen.hasPin, false);
 
   await store.patchConfig({ lockScreen: { pinHash: "evil", pinSalt: "evil", fxType: "aurora" } });

@@ -105,6 +105,29 @@ test("server enforces Bearer token, Origin guard, Range 206, and telemetry API",
     })).json();
     assert.equal(audioRes.triggered, true);
     assert.equal(audioRes.dryRun, true);
+
+    // Phase 3 catalog & prompt compose routes
+    const formsRes = await (await fetch(`${base}/api/catalog/forms`)).json();
+    assert.equal(formsRes.total, 70);
+    assert.equal(formsRes.presets.length, 6);
+
+    const glossaryRes = await (await fetch(`${base}/api/i18n/glossary`)).json();
+    assert.ok(Object.keys(glossaryRes.merged).length >= 50);
+
+    const composeRes = await (await fetch(`${base}/api/prompt/compose`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${srv.sessionToken}` },
+      body: JSON.stringify({
+        selectedSkills: ["brainstorming"],
+        selectedFormId: "rea-02",
+        selectedReaProfileId: "electron-js",
+        customConstraints: "Zero dependencies",
+        save: true
+      })
+    })).json();
+    assert.equal(composeRes.saved, true);
+    assert.ok(composeRes.prompt.includes("brainstorming"));
+    assert.ok(composeRes.prompt.includes("Zero dependencies"));
   } finally {
     await srv.close();
     await fs.rm(dir, { recursive: true, force: true });

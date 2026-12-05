@@ -72,6 +72,19 @@ export function createDefaultConfig() {
       volume: 80,
       voiceRate: 0,
       debounceMs: 1500
+    },
+    promptStudio: {
+      selectedSkills: [],
+      selectedFormId: "",
+      selectedReaProfileId: "mobile-android",
+      selectedReaTools: [],
+      customConstraints: "",
+      injectViaHook: false,
+      lastComposedPrompt: ""
+    },
+    i18n: {
+      enabled: false,
+      customTerms: {}
     }
   };
 }

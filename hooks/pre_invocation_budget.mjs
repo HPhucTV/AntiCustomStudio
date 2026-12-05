@@ -12,45 +12,50 @@ export async function evaluateBudgetHook({ dataDir, brainDir, nowMs } = {}) {
     return {};
   }
 
+  const injectSteps = [];
+
+  const ps = config?.promptStudio;
+  if (ps?.injectViaHook) {
+    const text = String(ps.lastComposedPrompt || ps.customConstraints || "").trim();
+    if (text) {
+      injectSteps.push({
+        systemMessage: {
+          systemMessage: `[AntiCustom Studio Prompt Context]\n${text}`
+        }
+      });
+    }
+  }
+
   const tokenPool = config?.tokenPool;
-  if (!tokenPool?.softGateEnabled) {
-    return {};
-  }
+  if (tokenPool?.softGateEnabled) {
+    const telemetry = await collectTelemetry({ brainDir, tokenPool, nowMs });
+    const rem = telemetry.window5h.remainingPct;
+    const warnAt = Number(tokenPool.warnRemainingPct ?? 20);
 
-  const telemetry = await collectTelemetry({ brainDir, tokenPool, nowMs });
-  const rem = telemetry.window5h.remainingPct;
-  const warnAt = Number(tokenPool.warnRemainingPct ?? 20);
-
-  if (rem > warnAt) {
-    return {};
-  }
-
-  const msg = `[AntiCustom Studio] Pool Token 5h cá nhân còn ${rem}% (${telemetry.window5h.usedTokens.toLocaleString("en-US")} / ${telemetry.window5h.limitTokens.toLocaleString("en-US")} tokens). Khuyến nghị dùng /compact hoặc nghỉ ngắn (${telemetry.window5h.resetInMinutes} phút nữa hồi dần).`;
-
-  if (tokenPool.softGateMode === "block" && rem <= 0) {
-    return {
-      injectSteps: [{ errorMessage: { userMessage: msg } }],
-      terminationBehavior: "terminate"
-    };
-  }
-
-  return {
-    injectSteps: [
-      {
+    if (rem <= warnAt) {
+      const msg = `[AntiCustom Studio] Pool Token 5h cá nhân còn ${rem}% (${telemetry.window5h.usedTokens.toLocaleString("en-US")} / ${telemetry.window5h.limitTokens.toLocaleString("en-US")} tokens). Khuyến nghị dùng /compact hoặc nghỉ ngắn (${telemetry.window5h.resetInMinutes} phút nữa hồi dần).`;
+      if (tokenPool.softGateMode === "block" && rem <= 0) {
+        return {
+          injectSteps: [...injectSteps, { errorMessage: { userMessage: msg } }],
+          terminationBehavior: "terminate"
+        };
+      }
+      injectSteps.push({
         systemMessage: {
           systemMessage: msg,
           metadata: { user_markdown: `> **Cảnh báo Ngân sách Token cá nhân:** Còn **${rem}%** trong pool 5h.` }
         }
-      }
-    ]
-  };
+      });
+    }
+  }
+
+  return injectSteps.length > 0 ? { injectSteps } : {};
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    // Drain stdin without blocking
     for await (const _chunk of process.stdin) {
-      // no-op
+      // drain stdin
     }
     const dataDir = process.env.PLUGIN_DATA || path.resolve(import.meta.dirname, "../data");
     const result = await evaluateBudgetHook({ dataDir });

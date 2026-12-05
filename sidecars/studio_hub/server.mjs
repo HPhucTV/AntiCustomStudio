@@ -11,6 +11,19 @@ import { collectTelemetry, getDefaultBrainDir } from "./telemetry.mjs";
 import { hashPin, verifyPin, validatePinFormat } from "./pin_auth.mjs";
 import { listLockLayouts, listFxTypes } from "./lock_catalog.mjs";
 import { triggerAudioNotification } from "./audio_notifier.mjs";
+import { listFormCategories, listForms, getFormById, listComboPresets } from "./forms_catalog.mjs";
+import {
+  getDefaultSkillsDir,
+  getDefaultReaDir,
+  scanLocalSkills,
+  searchSkills,
+  listReaProfiles,
+  scanReaTools,
+  scanProjectWorkspace,
+  composePrompt
+} from "./skills_rea_indexer.mjs";
+import { getDefaultGlossary, mergeGlossary } from "./i18n_catalog.mjs";
+import { getDefaultPluginsDir, scanInstalledPlugins } from "./conflict_scanner.mjs";
 
 const WEB_DIR = path.resolve(import.meta.dirname, "web");
 const STATIC_MIME = {
@@ -62,6 +75,10 @@ export async function startStudioServer({
   media,
   cdpBridge = null,
   brainDir = getDefaultBrainDir(),
+  skillsDir = getDefaultSkillsDir(),
+  reaDir = getDefaultReaDir(),
+  pluginsDir = getDefaultPluginsDir(),
+  workspaceDir = path.resolve(import.meta.dirname, "../.."),
   port = Number(process.env.ANTIGRAVITY_SIDECAR_WEB_PORT || process.env.AGY_STUDIO_PORT || 47831),
   host = "127.0.0.1"
 }) {
@@ -201,6 +218,91 @@ export async function startStudioServer({
         const cfg = store.getConfig();
         const summary = await collectTelemetry({ brainDir, tokenPool: cfg.tokenPool });
         return sendJson(res, 200, summary);
+      }
+
+      if (req.method === "GET" && pathname === "/api/catalog/skills") {
+        const forceRefresh = url.searchParams.get("refresh") === "1";
+        const allSkills = await scanLocalSkills({ skillsDir, forceRefresh });
+        const result = searchSkills(allSkills, {
+          query: url.searchParams.get("q") || "",
+          offset: url.searchParams.get("offset") || 0,
+          limit: url.searchParams.get("limit") || 50
+        });
+        return sendJson(res, 200, result);
+      }
+
+      if (req.method === "GET" && pathname === "/api/catalog/forms") {
+        const category = url.searchParams.get("category") || "";
+        const items = listForms({ category });
+        return sendJson(res, 200, {
+          total: items.length,
+          categories: listFormCategories(),
+          presets: listComboPresets(),
+          items
+        });
+      }
+
+      if (req.method === "GET" && pathname === "/api/catalog/rea") {
+        const forceRefresh = url.searchParams.get("refresh") === "1";
+        const tools = await scanReaTools({ reaDir, forceRefresh });
+        return sendJson(res, 200, {
+          total: tools.length,
+          profiles: listReaProfiles(),
+          tools
+        });
+      }
+
+      if (req.method === "GET" && pathname === "/api/catalog/plugins") {
+        const report = await scanInstalledPlugins({ pluginsDir });
+        return sendJson(res, 200, report);
+      }
+
+      if (req.method === "GET" && pathname === "/api/i18n/glossary") {
+        const cfg = store.getConfig();
+        const defaults = getDefaultGlossary();
+        const customTerms = cfg.i18n?.customTerms || {};
+        return sendJson(res, 200, {
+          enabled: Boolean(cfg.i18n?.enabled),
+          defaults,
+          customTerms,
+          merged: mergeGlossary(customTerms)
+        });
+      }
+
+      if (req.method === "POST" && pathname === "/api/project/scan") {
+        if (!isAuthorized(req)) return sendJson(res, 401, { error: "Unauthorized" });
+        const body = await readJsonBody(req);
+        const result = await scanProjectWorkspace(body.workspaceDir || workspaceDir);
+        return sendJson(res, 200, result);
+      }
+
+      if (req.method === "POST" && pathname === "/api/prompt/compose") {
+        if (!isAuthorized(req)) return sendJson(res, 401, { error: "Unauthorized" });
+        const body = await readJsonBody(req);
+        const skills = Array.isArray(body.selectedSkills) ? body.selectedSkills : [];
+        const form = body.selectedFormId ? getFormById(body.selectedFormId) : null;
+        const reaProfile = listReaProfiles().find((p) => p.id === body.selectedReaProfileId) || null;
+        const extraReaTools = Array.isArray(body.selectedReaTools) ? body.selectedReaTools : [];
+        const constraints = String(body.customConstraints || "");
+        const prompt = composePrompt({ skills, form, reaProfile, extraReaTools, constraints });
+
+        if (body.save === true) {
+          const updated = sanitizeConfigForClient(
+            await store.patchConfig({
+              promptStudio: {
+                selectedSkills: skills,
+                selectedFormId: body.selectedFormId || "",
+                selectedReaProfileId: body.selectedReaProfileId || "",
+                selectedReaTools: extraReaTools,
+                customConstraints: constraints,
+                injectViaHook: Boolean(body.injectViaHook),
+                lastComposedPrompt: prompt
+              }
+            })
+          );
+          broadcast("config:updated", updated);
+        }
+        return sendJson(res, 200, { prompt, saved: body.save === true });
       }
 
       if (req.method === "GET" && pathname === "/api/media/list") {

@@ -58,3 +58,10 @@ test("hooks.json uses flat PreInvocation and Stop handler arrays at plugin root"
   assert.equal(stop[0].matcher, undefined);
   assert.equal(stop[0].hooks, undefined);
 });
+
+test("mcp_config.json namespaces server under anti-custom-studio", async () => {
+  const raw = await fs.readFile(path.join(ROOT, "mcp_config.json"), "utf8");
+  const parsed = JSON.parse(raw);
+  assert.ok(parsed.mcpServers["anti-custom-studio"]);
+  assert.equal(parsed.mcpServers["anti-custom-studio"].command, "node");
+});

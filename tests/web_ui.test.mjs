@@ -18,6 +18,9 @@ test("Studio Dashboard HTML/CSS/JS uses relative paths, 13 sidebar items, and ze
   assert.ok(html.includes("Tổng quan &amp; Token") || html.includes("Tổng quan & Token"));
   assert.ok(html.includes('data-view="lockscreen">Màn hình đăng nhập</button>'));
   assert.ok(html.includes('data-view="audio">Giọng đọc & Thông báo</button>') || html.includes('data-view="audio">Giọng đọc &amp; Thông báo</button>'));
+  assert.ok(html.includes('data-view="plugins">Plug-ins mở rộng</button>'));
+  assert.ok(html.includes('data-view="skill-rea">Skill • Form • REA</button>'));
+  assert.ok(html.includes('data-view="i18n">Nội dung & Việt hóa</button>') || html.includes('data-view="i18n">Nội dung &amp; Việt hóa</button>'));
 
   assert.ok(!css.includes(":has("));
   assert.ok(css.includes("agy-composer-pill"));
@@ -27,8 +30,13 @@ test("Studio Dashboard HTML/CSS/JS uses relative paths, 13 sidebar items, and ze
   assert.ok(js.includes("./api/telemetry/summary"));
   assert.ok(js.includes("./api/lock/pin"));
   assert.ok(js.includes("./api/audio/test"));
+  assert.ok(js.includes("./api/catalog/skills"));
+  assert.ok(js.includes("./api/prompt/compose"));
   assert.ok(js.includes("renderLockScreenView"));
   assert.ok(js.includes("renderAudioView"));
+  assert.ok(js.includes("renderSkillReaView"));
+  assert.ok(js.includes("renderI18nView"));
+  assert.ok(js.includes("renderPluginsView"));
   assert.ok(js.includes("buildRadialContextSvg"));
   assert.ok(js.includes("escapeHtml"));
 });

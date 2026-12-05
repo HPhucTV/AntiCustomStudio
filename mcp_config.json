@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "anti-custom-studio": {
+      "command": "node",
+      "args": [
+        "mcp/studio_mcp.mjs"
+      ]
+    }
+  }
+}

@@ -7,6 +7,7 @@ import { createStore } from "../sidecars/studio_hub/store.mjs";
 import { createMediaManager } from "../sidecars/studio_hub/media_manager.mjs";
 import { startStudioServer } from "../sidecars/studio_hub/server.mjs";
 import { handleStopHook } from "../hooks/stop_notify.mjs";
+import { evaluateBudgetHook } from "../hooks/pre_invocation_budget.mjs";
 
 test("end-to-end Phase 1 workflow: boot -> telemetry -> upload -> switch profile -> patch tokenPool", async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "acs-e2e-"));
@@ -130,6 +131,53 @@ test("end-to-end Phase 2 workflow: PIN set/verify -> lock layout -> audio test -
     });
     const st = JSON.parse(await fs.readFile(path.join(dir, "stop_state.json"), "utf8"));
     assert.equal(st.lastNotifiedAt, 20000);
+  } finally {
+    await srv.close();
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("end-to-end Phase 3 workflow: forms 70 -> compose + save -> PreInvocation hook -> conflict scan", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "acs-e2e-p3-"));
+  const pluginsDir = path.join(dir, "plugins");
+  await fs.mkdir(path.join(pluginsDir, "p1"), { recursive: true });
+  await fs.mkdir(path.join(pluginsDir, "p2"), { recursive: true });
+  await fs.writeFile(path.join(pluginsDir, "p1", "plugin.json"), JSON.stringify({ name: "dup" }), "utf8");
+  await fs.writeFile(path.join(pluginsDir, "p2", "plugin.json"), JSON.stringify({ name: "dup" }), "utf8");
+
+  const store = await createStore(dir);
+  const media = await createMediaManager(dir);
+  const srv = await startStudioServer({ store, media, pluginsDir, port: 0 });
+
+  try {
+    const base = `http://127.0.0.1:${srv.port}`;
+    const { sessionToken } = await (await fetch(`${base}/api/health`)).json();
+
+    const forms = await (await fetch(`${base}/api/catalog/forms`)).json();
+    assert.equal(forms.total, 70);
+
+    const comp = await (await fetch(`${base}/api/prompt/compose`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${sessionToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        selectedSkills: ["test-driven-development"],
+        selectedFormId: "dev-01",
+        selectedReaProfileId: "managed-runtimes",
+        customConstraints: "Zero deps",
+        injectViaHook: true,
+        save: true
+      })
+    })).json();
+    assert.equal(comp.saved, true);
+
+    const hookOut = await evaluateBudgetHook({ dataDir: dir });
+    assert.equal(hookOut.injectSteps.length, 1);
+    assert.ok(hookOut.injectSteps[0].systemMessage.systemMessage.includes("Zero deps"));
+
+    const plugRes = await (await fetch(`${base}/api/catalog/plugins`)).json();
+    assert.equal(plugRes.total, 2);
+    assert.equal(plugRes.conflicts.length, 1);
+    assert.equal(plugRes.conflicts[0].type, "duplicate_plugin_name");
   } finally {
     await srv.close();
     await fs.rm(dir, { recursive: true, force: true });

@@ -4,6 +4,17 @@ let mediaItems = [];
 let telemetry = null;
 let activeView = "themes";
 let activeLockSubTab = 1;
+let activeSkillTab = "main";
+let skillQuery = "";
+let formCategoryFilter = "";
+let reaProfileFilter = "";
+let reaToolQuery = "";
+let catalogSkills = { total: 0, items: [] };
+let catalogForms = { total: 70, categories: [], presets: [], items: [] };
+let catalogRea = { total: 0, profiles: [], tools: [] };
+let catalogPlugins = { total: 0, plugins: [], conflicts: [] };
+let catalogGlossary = { enabled: false, defaults: {}, customTerms: {}, merged: {} };
+let liveComposedPrompt = "";
 let lockCleanup = null;
 
 function stopLockTimers() {
@@ -883,6 +894,363 @@ function renderAudioView(container) {
   };
 }
 
+function renderSkillReaView(container) {
+  const ps = state.promptStudio;
+  const activeProfile = catalogRea.profiles.find((p) => p.id === ps.selectedReaProfileId) || catalogRea.profiles[0];
+  const profileTools = catalogRea.tools.filter((t) => t.profileId === activeProfile?.id).slice(0, 12);
+
+  let tabBody = "";
+  if (activeSkillTab === "main") {
+    tabBody = `
+      <div class="card">
+        <div class="section-header">
+          <strong>Màn hình chính • Ghép Prompt nhanh</strong>
+          <div class="pill-row">
+            ${catalogForms.presets.map((p) => `<button class="pill-btn ${ps.selectedFormId === p.formId && ps.selectedReaProfileId === p.reaProfileId ? "active" : ""}" data-preset="${p.id}">${escapeHtml(p.name)}</button>`).join("")}
+          </div>
+        </div>
+
+        <div class="section-header" style="margin-top:6px;">
+          <span class="muted">1. Skills áp dụng (${ps.selectedSkills.length})</span>
+          <button class="btn-ghost" id="goSkillsTabBtn">+ Chọn từ ${catalogSkills.total} Skills</button>
+        </div>
+        <div class="chip-row">
+          ${ps.selectedSkills.length === 0 ? `<span class="muted">Chưa chọn Skill cho hội thoại này.</span>` : ""}
+          ${ps.selectedSkills.map((s) => `<span class="chip">${escapeHtml(s)} <button data-rm-skill="${escapeHtml(s)}">×</button></span>`).join("")}
+        </div>
+
+        <div class="controls-grid" style="margin-top:6px;">
+          <label class="field">
+            <span>2. Form mẫu nhiệm vụ (${catalogForms.total})</span>
+            <select id="psFormSelect">
+              <option value="">-- Không dùng Form --</option>
+              ${catalogForms.items.map((f) => `<option value="${f.id}" ${ps.selectedFormId === f.id ? "selected" : ""}>[${escapeHtml(f.categoryName)}] ${escapeHtml(f.title)}</option>`).join("")}
+            </select>
+          </label>
+          <label class="field">
+            <span>3. Hồ sơ REA (${catalogRea.total} tools)</span>
+            <select id="psReaProfileSelect">
+              ${catalogRea.profiles.map((p) => `<option value="${p.id}" ${ps.selectedReaProfileId === p.id ? "selected" : ""}>${escapeHtml(p.name)}</option>`).join("")}
+            </select>
+          </label>
+        </div>
+
+        ${activeProfile ? `
+          <div class="rea-info-box">
+            <strong>${escapeHtml(activeProfile.name)}</strong> — ${escapeHtml(activeProfile.description)}
+            <div class="muted" style="margin-top:4px;">Tools tiêu biểu: ${profileTools.map((t) => escapeHtml(t.name)).join(", ") || "Chưa quét"}</div>
+          </div>` : ""}
+
+        <label class="field" style="margin-top:4px;">
+          <span>4. Ràng buộc riêng cho hội thoại này</span>
+          <textarea class="prompt-textarea" id="psConstraintsInput" placeholder="VD: Chỉ sửa trong thư mục backend, giữ tương thích Node 24...">${escapeHtml(ps.customConstraints)}</textarea>
+        </label>
+
+        <div class="section-header">
+          <div class="pill-row">
+            <button class="btn" id="copyPromptBtn">Sao chép Prompt</button>
+            <button class="btn-ghost" id="savePromptBtn">Lưu cấu hình</button>
+            <label class="pill-btn" style="display:inline-flex;align-items:center;gap:6px;">
+              <input type="checkbox" id="psHookToggle" ${ps.injectViaHook ? "checked" : ""} /> Gắn vào PreInvocation Hook
+            </label>
+          </div>
+          <button class="btn-ghost" id="clearPromptBtn">Xóa sạch</button>
+        </div>
+        <div id="psStatusMsg" class="muted"></div>
+      </div>
+
+      <div class="card">
+        <strong>Xem trước Prompt tổng hợp (Live Preview)</strong>
+        <pre class="live-preview-pre" id="livePromptPreview">${escapeHtml(liveComposedPrompt || ps.lastComposedPrompt || "(Chọn Skill, Form, Hồ sơ REA hoặc nhập Ràng buộc để xem trước)")}</pre>
+      </div>`;
+  } else if (activeSkillTab === "skills") {
+    tabBody = `
+      <div class="card">
+        <div class="section-header">
+          <strong>Kho Skills Cục Bộ (${catalogSkills.total} skills)</strong>
+          <input type="text" id="skillSearchInput" placeholder="Tìm nhanh skill..." value="${escapeHtml(skillQuery)}" style="min-width:220px;background:rgba(9,11,16,0.72);color:var(--acs-text);border:1px solid var(--acs-border);border-radius:8px;padding:6px 10px;" />
+        </div>
+        <div class="card-grid">
+          ${catalogSkills.items.map((s) => {
+            const added = ps.selectedSkills.includes(s.id);
+            return `
+              <div class="card ${added ? "selected" : ""}">
+                <strong>${escapeHtml(s.name)}</strong>
+                <small class="muted">${escapeHtml(s.description.slice(0, 110))}</small>
+                <button class="btn" data-toggle-skill="${escapeHtml(s.id)}">${added ? "✓ Đã chọn" : "+ Thêm Skill"}</button>
+              </div>`;
+          }).join("")}
+        </div>
+      </div>`;
+  } else if (activeSkillTab === "forms") {
+    const filteredForms = formCategoryFilter
+      ? catalogForms.items.filter((f) => f.categoryId === formCategoryFilter)
+      : catalogForms.items;
+    tabBody = `
+      <div class="card">
+        <div class="pill-row">
+          <button class="pill-btn ${!formCategoryFilter ? "active" : ""}" data-form-cat="">Tất cả (${catalogForms.total})</button>
+          ${catalogForms.categories.map((c) => `<button class="pill-btn ${formCategoryFilter === c.id ? "active" : ""}" data-form-cat="${c.id}">${escapeHtml(c.name)} (${c.count})</button>`).join("")}
+        </div>
+        <div class="card-grid">
+          ${filteredForms.map((f) => `
+            <div class="card ${ps.selectedFormId === f.id ? "selected" : ""}">
+              <small class="muted">${escapeHtml(f.categoryName)}</small>
+              <strong>${escapeHtml(f.title)}</strong>
+              <small class="muted">${escapeHtml(f.template)}</small>
+              <button class="btn" data-pick-form="${f.id}">${ps.selectedFormId === f.id ? "Đang chọn" : "Chọn Form"}</button>
+            </div>
+          `).join("")}
+        </div>
+      </div>`;
+  } else {
+    const q = reaToolQuery.trim().toLowerCase();
+    const filteredTools = catalogRea.tools.filter((t) => {
+      if (reaProfileFilter && t.profileId !== reaProfileFilter) return false;
+      if (q && !t.name.toLowerCase().includes(q) && !t.description.toLowerCase().includes(q)) return false;
+      return true;
+    }).slice(0, 60);
+
+    tabBody = `
+      <div class="card">
+        <div class="section-header">
+          <strong>Kho REA (${catalogRea.total} tools • 8 Hồ sơ)</strong>
+          <input type="text" id="reaToolSearch" placeholder="Tìm tool REA..." value="${escapeHtml(reaToolQuery)}" style="min-width:200px;background:rgba(9,11,16,0.72);color:var(--acs-text);border:1px solid var(--acs-border);border-radius:8px;padding:6px 10px;" />
+        </div>
+        <div class="pill-row">
+          <button class="pill-btn ${!reaProfileFilter ? "active" : ""}" data-rea-cat="">Tất cả</button>
+          ${catalogRea.profiles.map((p) => `<button class="pill-btn ${reaProfileFilter === p.id ? "active" : ""}" data-rea-cat="${p.id}">${escapeHtml(p.id)}</button>`).join("")}
+        </div>
+        <div class="card-grid">
+          ${filteredTools.map((t) => {
+            const picked = ps.selectedReaTools.includes(t.name);
+            return `
+              <div class="card ${picked ? "selected" : ""}">
+                <strong>${escapeHtml(t.name)}</strong>
+                <small class="muted">${escapeHtml(t.description.slice(0, 100))}</small>
+                <button class="btn-ghost" data-toggle-rea="${escapeHtml(t.name)}">${picked ? "✓ Đã gắn" : "+ Gắn tool lẻ"}</button>
+              </div>`;
+          }).join("")}
+        </div>
+      </div>`;
+  }
+
+  container.innerHTML = `
+    <div class="section-header">
+      <div class="subtab-bar">
+        <button class="pill-btn ${activeSkillTab === "main" ? "active" : ""}" data-skill-tab="main">Hội thoại (0S-REA)</button>
+        <button class="pill-btn ${activeSkillTab === "skills" ? "active" : ""}" data-skill-tab="skills">Skills (${catalogSkills.total})</button>
+        <button class="pill-btn ${activeSkillTab === "forms" ? "active" : ""}" data-skill-tab="forms">Form (${catalogForms.total})</button>
+        <button class="pill-btn ${activeSkillTab === "rea" ? "active" : ""}" data-skill-tab="rea">REA (${catalogRea.total} tools)</button>
+      </div>
+      <button class="btn-ghost" id="scanProjectBtn">Quét dự án</button>
+    </div>
+    ${tabBody}`;
+
+  container.querySelectorAll("[data-skill-tab]").forEach((b) => {
+    b.onclick = () => { activeSkillTab = b.dataset.skillTab; render(); };
+  });
+  document.getElementById("goSkillsTabBtn")?.addEventListener("click", () => { activeSkillTab = "skills"; render(); });
+  document.getElementById("scanProjectBtn").onclick = async () => {
+    const proj = await api("./api/project/scan", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({}) });
+    const msg = document.getElementById("psStatusMsg");
+    if (msg) msg.textContent = `Phát hiện: ${proj.detectedStack.join(", ")} • Gợi ý preset: ${proj.suggestedPresetId}`;
+  };
+
+  async function syncCompose(save = false) {
+    const res = await api("./api/prompt/compose", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...state.promptStudio, save })
+    });
+    liveComposedPrompt = res.prompt;
+    const pre = document.getElementById("livePromptPreview");
+    if (pre) pre.textContent = liveComposedPrompt || "(Trống)";
+    return res;
+  }
+
+  container.querySelectorAll("[data-preset]").forEach((b) => {
+    b.onclick = async () => {
+      const p = catalogForms.presets.find((x) => x.id === b.dataset.preset);
+      if (!p) return;
+      state.promptStudio = {
+        ...state.promptStudio,
+        selectedSkills: [...p.suggestedSkills],
+        selectedFormId: p.formId,
+        selectedReaProfileId: p.reaProfileId,
+        customConstraints: p.constraints
+      };
+      await syncCompose(true);
+      await refresh();
+    };
+  });
+  container.querySelectorAll("[data-rm-skill]").forEach((b) => {
+    b.onclick = async () => {
+      state.promptStudio.selectedSkills = state.promptStudio.selectedSkills.filter((x) => x !== b.dataset.rmSkill);
+      await syncCompose(true);
+      render();
+    };
+  });
+  document.getElementById("psFormSelect")?.addEventListener("change", async (e) => {
+    state.promptStudio.selectedFormId = e.target.value;
+    await syncCompose(true);
+  });
+  document.getElementById("psReaProfileSelect")?.addEventListener("change", async (e) => {
+    state.promptStudio.selectedReaProfileId = e.target.value;
+    await syncCompose(true);
+    render();
+  });
+  document.getElementById("psConstraintsInput")?.addEventListener("input", async (e) => {
+    state.promptStudio.customConstraints = e.target.value;
+    await syncCompose(false);
+  });
+  document.getElementById("psHookToggle")?.addEventListener("change", async (e) => {
+    state.promptStudio.injectViaHook = e.target.checked;
+    await syncCompose(true);
+  });
+  document.getElementById("savePromptBtn")?.addEventListener("click", async () => {
+    await syncCompose(true);
+    const msg = document.getElementById("psStatusMsg");
+    if (msg) msg.textContent = "Đã lưu cấu hình Prompt Studio.";
+  });
+  document.getElementById("copyPromptBtn")?.addEventListener("click", async () => {
+    const res = await syncCompose(true);
+    try { await navigator.clipboard.writeText(res.prompt || ""); } catch {}
+    const msg = document.getElementById("psStatusMsg");
+    if (msg) msg.textContent = "Đã sao chép Prompt tổng hợp vào Clipboard.";
+  });
+  document.getElementById("clearPromptBtn")?.addEventListener("click", async () => {
+    state.promptStudio = { selectedSkills: [], selectedFormId: "", selectedReaProfileId: "mobile-android", selectedReaTools: [], customConstraints: "", injectViaHook: false, lastComposedPrompt: "" };
+    await syncCompose(true);
+    render();
+  });
+
+  document.getElementById("skillSearchInput")?.addEventListener("input", async (e) => {
+    skillQuery = e.target.value;
+    catalogSkills = await api(`./api/catalog/skills?q=${encodeURIComponent(skillQuery)}&limit=60`);
+    render();
+  });
+  container.querySelectorAll("[data-toggle-skill]").forEach((b) => {
+    b.onclick = async () => {
+      const id = b.dataset.toggleSkill;
+      const list = state.promptStudio.selectedSkills;
+      state.promptStudio.selectedSkills = list.includes(id) ? list.filter((x) => x !== id) : [...list, id];
+      await syncCompose(true);
+      render();
+    };
+  });
+  container.querySelectorAll("[data-form-cat]").forEach((b) => {
+    b.onclick = () => { formCategoryFilter = b.dataset.formCat; render(); };
+  });
+  container.querySelectorAll("[data-pick-form]").forEach((b) => {
+    b.onclick = async () => {
+      state.promptStudio.selectedFormId = b.dataset.pickForm;
+      activeSkillTab = "main";
+      await syncCompose(true);
+      render();
+    };
+  });
+  document.getElementById("reaToolSearch")?.addEventListener("input", (e) => {
+    reaToolQuery = e.target.value;
+    render();
+  });
+  container.querySelectorAll("[data-rea-cat]").forEach((b) => {
+    b.onclick = () => { reaProfileFilter = b.dataset.reaCat; render(); };
+  });
+  container.querySelectorAll("[data-toggle-rea]").forEach((b) => {
+    b.onclick = async () => {
+      const name = b.dataset.toggleRea;
+      const list = state.promptStudio.selectedReaTools;
+      state.promptStudio.selectedReaTools = list.includes(name) ? list.filter((x) => x !== name) : [...list, name];
+      await syncCompose(true);
+      render();
+    };
+  });
+}
+
+function renderI18nView(container) {
+  const customEntries = Object.entries(state.i18n?.customTerms || {});
+  const defaultCount = Object.keys(catalogGlossary.defaults || {}).length;
+  container.innerHTML = `
+    <div class="section-header">
+      <div>
+        <h2>Nội dung & Việt hóa</h2>
+        <span class="muted">Từ điển mặc định (${defaultCount} mục) + Từ điển tùy chỉnh • Tự động bỏ qua Code Editor</span>
+      </div>
+      <button class="btn" id="toggleI18nBtn">${state.i18n?.enabled ? "Đang bật Việt hóa (Tắt)" : "Bật Việt hóa giao diện"}</button>
+    </div>
+    <div class="card controls-grid">
+      <label class="field"><span>Cụm từ tiếng Anh gốc</span><input type="text" id="i18nKeyInput" placeholder="VD: Restart to Update" /></label>
+      <label class="field"><span>Bản dịch tiếng Việt</span><input type="text" id="i18nValInput" placeholder="VD: Khởi động lại để cập nhật" /></label>
+      <div style="display:flex;align-items:flex-end;"><button class="btn" id="addI18nTermBtn">+ Thêm từ điển</button></div>
+    </div>
+    <div class="card">
+      <strong>Từ điển tùy chỉnh (${customEntries.length})</strong>
+      ${customEntries.length === 0 ? `<small class="muted">Chưa có thuật ngữ tùy chỉnh nào.</small>` : ""}
+      <div class="chip-row">
+        ${customEntries.map(([k, v]) => `<span class="chip">${escapeHtml(k)} → ${escapeHtml(v)} <button data-del-i18n="${escapeHtml(k)}">×</button></span>`).join("")}
+      </div>
+    </div>`;
+
+  document.getElementById("toggleI18nBtn").onclick = async () => {
+    await api("./api/config", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ i18n: { enabled: !state.i18n?.enabled } }) });
+    await refresh();
+  };
+  document.getElementById("addI18nTermBtn").onclick = async () => {
+    const k = document.getElementById("i18nKeyInput").value.trim();
+    const v = document.getElementById("i18nValInput").value.trim();
+    if (!k || !v) return;
+    const next = { ...(state.i18n?.customTerms || {}), [k]: v };
+    await api("./api/config", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ i18n: { customTerms: next } }) });
+    await refresh();
+  };
+  container.querySelectorAll("[data-del-i18n]").forEach((b) => {
+    b.onclick = async () => {
+      const next = { ...(state.i18n?.customTerms || {}) };
+      delete next[b.dataset.delI18n];
+      await api("./api/config", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ i18n: { customTerms: next } }) });
+      await refresh();
+    };
+  });
+}
+
+function renderPluginsView(container) {
+  container.innerHTML = `
+    <div class="section-header">
+      <div>
+        <h2>Plug-ins mở rộng & Phát hiện Xung đột</h2>
+        <span class="muted">Quét ${catalogPlugins.total} plugins tại ~/.gemini/config/plugins/ • ${catalogPlugins.conflicts.length} cảnh báo</span>
+      </div>
+      <button class="btn" id="rescanPluginsBtn">Quét lại Plugins</button>
+    </div>
+    ${catalogPlugins.conflicts.map((c) => `
+      <div class="conflict-banner ${c.severity === "error" ? "error" : ""}">
+        <strong>[${escapeHtml(c.type)}]</strong> ${escapeHtml(c.detail)}
+      </div>
+    `).join("")}
+    <div class="card-grid">
+      ${catalogPlugins.plugins.map((p) => `
+        <div class="card">
+          <strong>${escapeHtml(p.displayName)}</strong>
+          <small class="muted">dir: <code>${escapeHtml(p.dir)}</code> • v${escapeHtml(p.version)}</small>
+          <small class="muted">${escapeHtml(p.description || "Không có mô tả")}</small>
+          <div class="chip-row">
+            ${p.hasSkills ? `<span class="tag">Skills</span>` : ""}
+            ${p.hasHooks ? `<span class="tag">Hooks</span>` : ""}
+            ${p.hasSidecars ? `<span class="tag">Sidecar</span>` : ""}
+            ${p.mcpServers.length ? `<span class="tag">MCP: ${p.mcpServers.length}</span>` : ""}
+          </div>
+          <small class="muted">${escapeHtml(p.customizationLink)}</small>
+        </div>
+      `).join("")}
+    </div>`;
+
+  document.getElementById("rescanPluginsBtn").onclick = async () => {
+    catalogPlugins = await api("./api/catalog/plugins");
+    render();
+  };
+}
+
 function render() {
   stopLockTimers();
   applyStudioPreviewVariables();
@@ -901,12 +1269,15 @@ function render() {
   if (activeView === "media") return renderMediaView(container);
   if (activeView === "lockscreen") return renderLockScreenView(container);
   if (activeView === "audio") return renderAudioView(container);
+  if (activeView === "skill-rea") return renderSkillReaView(container);
+  if (activeView === "i18n") return renderI18nView(container);
+  if (activeView === "plugins") return renderPluginsView(container);
   if (activeView === "profiles") return renderProfilesView(container);
 
   container.innerHTML = `
     <div class="card">
-      <h3>Phân hệ thuộc lộ trình Phase 3–4</h3>
-      <p class="muted">Đã có đặc tả kiến trúc & kỹ thuật đầy đủ trong thư mục <code>docs/</code>. Hiện đã hoạt động: <b>Chủ đề & Màu sắc</b>, <b>Tổng quan & Token 5h</b>, <b>Ảnh nền & Video</b>, <b>Màn hình đăng nhập (8 bố cục + Boot HUD)</b>, <b>Giọng đọc & Thông báo</b>, và <b>Cá nhân hóa (U1–U8)</b>.</p>
+      <h3>Phân hệ thuộc lộ trình Phase 4</h3>
+      <p class="muted">Đã hoàn tất Phase 1–3! Tab này (Nhóm HỆ THỐNG nâng cao) thuộc lộ trình Phase 4.</p>
     </div>`;
 }
 
@@ -914,14 +1285,24 @@ async function refresh() {
   const health = await api("./api/health");
   sessionToken = health.sessionToken;
   document.getElementById("cdpBadge").textContent = health.cdpConnected ? "CDP Đã kết nối" : "Chế độ Aux Pane";
-  const [cfgRes, mediaRes, telRes] = await Promise.all([
+  const [cfgRes, mediaRes, telRes, skillsRes, formsRes, reaRes, pluginsRes, glossaryRes] = await Promise.all([
     api("./api/config"),
     api("./api/media/list"),
-    api("./api/telemetry/summary")
+    api("./api/telemetry/summary"),
+    api(`./api/catalog/skills?q=${encodeURIComponent(skillQuery)}&limit=60`),
+    api("./api/catalog/forms"),
+    api("./api/catalog/rea"),
+    api("./api/catalog/plugins"),
+    api("./api/i18n/glossary")
   ]);
   state = cfgRes;
   mediaItems = mediaRes.items || [];
   telemetry = telRes;
+  catalogSkills = skillsRes;
+  catalogForms = formsRes;
+  catalogRea = reaRes;
+  catalogPlugins = pluginsRes;
+  catalogGlossary = glossaryRes;
   render();
 }
 

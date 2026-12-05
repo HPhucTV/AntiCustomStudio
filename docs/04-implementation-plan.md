@@ -51,7 +51,9 @@ flowchart LR
 
 ---
 
-## 4. Phase 3 — Skill • Form • REA Studio, Việt hóa & Quản trị Plugin
+## 4. Phase 3 — Skill • Form • REA Studio, Việt hóa & Quản trị Plugin (ĐÃ HOÀN THÀNH)
+
+* **Trạng thái:** **ĐÃ HOÀN THÀNH** (`forms_catalog.mjs`, `skills_rea_indexer.mjs`, `i18n_catalog.mjs`, `conflict_scanner.mjs`, `runtime/i18n_engine.js`, `runtime/chat_injector.js`, `mcp/studio_mcp.mjs`, `mcp_config.json`, Studio UI)
 
 * **Mục tiêu:** Biến Studio thành trung tâm điều phối năng suất AI cho `1,390+` skills, `70` forms và `274` công cụ REA.
 * **Các mốc công việc & Tệp mục tiêu:**

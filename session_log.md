@@ -83,3 +83,20 @@ Tệp này ghi lại toàn bộ lịch sử phiên làm việc, bằng chứng k
 
 ### 3. Điểm nối tiếp cho phiên sau (Next Steps)
 1. Khi sẵn sàng, chuyển sang **Phase 3** (Xưởng Prompt `Skill • Form • REA` quét `1,390+` skills, `70` Forms, `274` REA tools, Việt hóa giao diện & Plug-ins Conflict Scanner).
+
+
+---
+
+## Session 04 — 2026-12-05: Hoàn Thiện Phase 3 (Skill • Form • REA Studio, Việt hóa & Plugin Scanner)
+
+### 1. Mục tiêu phiên
+* Triển khai trọn vẹn **Phase 3** (chưa cài đặt vào hệ thống theo yêu cầu người dùng).
+* Xây dựng bộ **70 Form mẫu nhiệm vụ + 6 Combo Presets** (`forms_catalog.mjs`), trình lập chỉ mục nhanh **Skills cục bộ + 274 REA tools + Quét dự án** (`skills_rea_indexer.mjs`), bộ **Việt hóa giao diện an toàn** (`i18n_catalog.mjs`, `runtime/i18n_engine.js`), trình **Quét xung đột Plugin** (`conflict_scanner.mjs`), **Chat Injector** (`runtime/chat_injector.js`), **MCP Server namespaced** (`mcp_config.json`, `mcp/studio_mcp.mjs`) và kích hoạt 3 tab `Skill • Form • REA`, `Nội dung & Việt hóa`, `Plug-ins mở rộng` trên Studio Dashboard.
+
+### 2. Kết quả kiểm chứng thực tế
+* `node --test tests/*.test.mjs`: **37/37 tests pass** (`0` fail).
+* `agy plugin validate --strict .`: **Validation passed** (`skills 1 · rules 1 · hooks 2 · mcpServers 1 · sidecars 1`).
+* **Live Smoke Test trên dữ liệu thật của máy:** quét nhanh toàn bộ kho Skills cục bộ, `70` Forms, `274` REA tools và `25+` Plugins.
+
+### 3. Điểm nối tiếp cho phiên sau (Next Steps)
+1. Khi sẵn sàng, chuyển sang **Phase 4** (Hoàn thiện các tab nhóm `HỆ THỐNG`: `Hồ sơ & Môi trường`, `Sức khỏe & Tối ưu`, `Quản trị Máy tính`, `Bảo mật & Sao lưu` có SHA-256 snapshot).

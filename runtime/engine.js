@@ -1,5 +1,7 @@
 import { mountTokenBar } from "./token_bar.js";
 import { createLockScreenController } from "./lockscreen.js";
+import { createI18nEngine } from "./i18n_engine.js";
+import { insertPromptIntoComposer } from "./chat_injector.js";
 
 const STYLE_ATTR = "data-anticustom-studio";
 
@@ -9,6 +11,7 @@ export function createRuntimeEngine(doc = document, { onVerifyPin } = {}) {
   let auroraEl = null;
   let tokenBarHandle = null;
   const lockController = createLockScreenController(doc, { onVerifyPin });
+  const i18nEngine = createI18nEngine(doc);
 
   function onVisibilityChange() {
     if (!videoEl) return;
@@ -67,9 +70,19 @@ export function createRuntimeEngine(doc = document, { onVerifyPin } = {}) {
       return tokenBarHandle;
     },
     lockController,
+    applyI18n(glossary) {
+      i18nEngine.apply(glossary);
+    },
+    disableI18n() {
+      i18nEngine.restore();
+    },
+    insertPrompt(promptText) {
+      return insertPromptIntoComposer(doc, promptText);
+    },
     teardown() {
       doc.removeEventListener("visibilitychange", onVisibilityChange);
       lockController.teardown();
+      i18nEngine.teardown();
       tokenBarHandle?.unmount?.();
       tokenBarHandle = null;
       doc.documentElement.removeAttribute("data-acs-theme");
