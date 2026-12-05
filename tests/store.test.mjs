@@ -65,6 +65,7 @@ test("store manages lockScreen/audio defaults and strips pinHash/pinSalt for cli
   assert.equal(initial.audio.mode, "tts");
   assert.equal(initial.promptStudio.selectedReaProfileId, "mobile-android");
   assert.equal(initial.i18n.enabled, false);
+  assert.equal(initial.health.gpuSaverMode, false);
   assert.equal(sanitizeConfigForClient(initial).lockScreen.hasPin, false);
 
   await store.patchConfig({ lockScreen: { pinHash: "evil", pinSalt: "evil", fxType: "aurora" } });
@@ -76,6 +77,14 @@ test("store manages lockScreen/audio defaults and strips pinHash/pinSalt for cli
   assert.equal(clientView.lockScreen.hasPin, true);
   assert.equal(clientView.lockScreen.pinHash, undefined);
   assert.equal(clientView.lockScreen.pinSalt, undefined);
+
+  const replaced = await store.replaceConfig({
+    theme: { id: "cyber-neon" },
+    lockScreen: { pinHash: "forged", pinSalt: "forged" }
+  });
+  assert.equal(replaced.theme.id, "cyber-neon");
+  assert.equal(replaced.lockScreen.pinHash, "abc123");
+  assert.equal(replaced.lockScreen.pinSalt, "salt456");
 
   await fs.rm(dir, { recursive: true, force: true });
 });

@@ -345,3 +345,10 @@ body {
 .conflict-banner.error {
   background: rgba(239, 68, 68, 0.12); border-color: rgba(239, 68, 68, 0.40);
 }
+
+/* Phase 4: System, Health, Environment & Backup */
+.kv-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; }
+.kv-row { display: flex; flex-direction: column; gap: 3px; padding: 8px 10px; border-radius: 8px; background: rgba(9, 11, 16, 0.55); border: 1px solid var(--acs-border); }
+.mono { font-family: 'JetBrains Mono', 'Cascadia Code', monospace; font-size: 11.5px; word-break: break-all; }
+.status-ok { color: #34d399; font-weight: 600; }
+.status-bad { color: #f87171; font-weight: 600; }

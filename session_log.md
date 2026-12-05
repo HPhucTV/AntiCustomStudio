@@ -100,3 +100,29 @@ Tệp này ghi lại toàn bộ lịch sử phiên làm việc, bằng chứng k
 
 ### 3. Điểm nối tiếp cho phiên sau (Next Steps)
 1. Khi sẵn sàng, chuyển sang **Phase 4** (Hoàn thiện các tab nhóm `HỆ THỐNG`: `Hồ sơ & Môi trường`, `Sức khỏe & Tối ưu`, `Quản trị Máy tính`, `Bảo mật & Sao lưu` có SHA-256 snapshot).
+
+
+---
+
+## Session 05 — 2026-12-05: Hoàn Thiện Phase 4 (Hồ sơ & Môi trường, Sức khỏe & Tối ưu, Quản trị Máy tính, Bảo mật & Sao lưu)
+
+### 1. Mục tiêu phiên
+* Triển khai trọn vẹn **Phase 4** (hoàn tất toàn bộ 4 phân hệ / 13 mục Sidebar của **AntiCustom Studio**, vẫn giữ nguyên trong workspace chưa cài vào hệ thống).
+* Xây dựng `system_diag.mjs` (đọc chỉ đọc phiên bản Antigravity `44.9.1`, dò runtime `node/cargo/python/git/agy` không dùng shell, đo RAM/cache, dọn cache an toàn `.tmp.*`/orphan, whitelist mở thư mục Explorer) và `backup_manager.mjs` (snapshot atomic tối đa 10 bản, xác thực SHA-256, xuất/nhập JSON loại bỏ `pinHash`/`pinSalt` và giữ nguyên PIN hiện tại khi khôi phục).
+* Kích hoạt 4 tab nhóm **HỆ THỐNG** trên Studio Dashboard (`Hồ sơ & Môi trường`, `Sức khỏe & Tối ưu`, `Quản trị Máy tính`, `Bảo mật & Sao lưu`).
+
+### 2. Tệp mới & cập nhật
+* `sidecars/studio_hub/system_diag.mjs`, `sidecars/studio_hub/backup_manager.mjs`, `tests/system_backup.test.mjs`
+* Cập nhật `sidecars/studio_hub/store.mjs`, `sidecars/studio_hub/server.mjs`, `sidecars/studio_hub/web/` (`index.html`, `styles.css`, `app.js`), `tests/store.test.mjs`, `tests/server.test.mjs`, `tests/web_ui.test.mjs`, `tests/integration.test.mjs`, `docs/04-implementation-plan.md`.
+
+### 3. Kết quả kiểm chứng thực tế
+* `node --test tests/*.test.mjs`: **42/42 tests pass** (`0` fail).
+* `agy plugin validate --strict .`: **Validation passed** (`skills 1 · agents 0 · rules 1 · hooks 2 · mcpServers 1 · sidecars 1`).
+* **Live Smoke Test (Phase 4):** `antigravityVersion: "44.9.1"`, `nodeVersion: "v24.22.3"`, `runtimesOk: ["node", "cargo", "python", "git", "agy"]`, `rssMB: 61.9`, `snapshotValid: true`.
+
+### 4. Điểm nối tiếp (Cài đặt khi sẵn sàng)
+* Để bỏ qua chính sách chặn file `.ps1` của PowerShell trên Windows, chạy trực tiếp 2 lệnh:
+  ```powershell
+  agy plugin validate --strict "c:\Users\tranh\Documents\Duy\Anti Custom"
+  agy plugin install "c:\Users\tranh\Documents\Duy\Anti Custom"
+  ```

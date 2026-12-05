@@ -1,4 +1,5 @@
 import http from "node:http";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
@@ -24,6 +25,15 @@ import {
 } from "./skills_rea_indexer.mjs";
 import { getDefaultGlossary, mergeGlossary } from "./i18n_catalog.mjs";
 import { getDefaultPluginsDir, scanInstalledPlugins } from "./conflict_scanner.mjs";
+import {
+  probeRuntimes,
+  getEnvironmentProfile,
+  getHealthSnapshot,
+  purgeSafeCache,
+  checkLoopbackPort,
+  resolveOpenFolderTarget
+} from "./system_diag.mjs";
+import { createBackupManager } from "./backup_manager.mjs";
 
 const WEB_DIR = path.resolve(import.meta.dirname, "web");
 const STATIC_MIME = {
@@ -79,11 +89,14 @@ export async function startStudioServer({
   reaDir = getDefaultReaDir(),
   pluginsDir = getDefaultPluginsDir(),
   workspaceDir = path.resolve(import.meta.dirname, "../.."),
+  openFolderDryRun = false,
   port = Number(process.env.ANTIGRAVITY_SIDECAR_WEB_PORT || process.env.AGY_STUDIO_PORT || 47831),
   host = "127.0.0.1"
 }) {
   const sessionToken = crypto.randomBytes(24).toString("hex");
   const sseClients = new Set();
+  const startedAt = Date.now();
+  const backupManager = createBackupManager({ dataDir: store.dataDir, store, media });
 
   function broadcast(event, data) {
     const payload = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
@@ -218,6 +231,113 @@ export async function startStudioServer({
         const cfg = store.getConfig();
         const summary = await collectTelemetry({ brainDir, tokenPool: cfg.tokenPool });
         return sendJson(res, 200, summary);
+      }
+
+      if (req.method === "GET" && pathname === "/api/system/environment") {
+        const profile = await getEnvironmentProfile({
+          dataDir: store.dataDir,
+          workspaceDir,
+          port: server.address()?.port || port,
+          startedAt
+        });
+        return sendJson(res, 200, profile);
+      }
+
+      if (req.method === "GET" && pathname === "/api/system/diagnostics") {
+        const forceRefresh = url.searchParams.get("refresh") === "1";
+        const cdpPort = Number(process.env.AGY_CDP_PORT || 0);
+        const [runtimes, cdpReachable] = await Promise.all([
+          probeRuntimes({ forceRefresh }),
+          cdpPort ? checkLoopbackPort(cdpPort) : Promise.resolve(false)
+        ]);
+        return sendJson(res, 200, {
+          runtimes,
+          sidecarPort: server.address()?.port || port,
+          cdpReachable
+        });
+      }
+
+      if (req.method === "GET" && pathname === "/api/system/health") {
+        const snap = await getHealthSnapshot({ dataDir: store.dataDir, startedAt });
+        const cfg = store.getConfig();
+        return sendJson(res, 200, {
+          ...snap,
+          gpuSaverMode: Boolean(cfg.health?.gpuSaverMode)
+        });
+      }
+
+      if (req.method === "POST" && pathname === "/api/system/gpu-saver") {
+        if (!isAuthorized(req)) return sendJson(res, 401, { error: "Unauthorized" });
+        const body = await readJsonBody(req);
+        const enabled = Boolean(body.enabled);
+        const updated = sanitizeConfigForClient(
+          await store.patchConfig({
+            health: { gpuSaverMode: enabled },
+            theme: { surfaceMode: enabled ? "pure-solid" : "liquid-glass" },
+            lockScreen: { fxDensity: enabled ? "low" : "medium" },
+            media: { pauseWhenHidden: true }
+          })
+        );
+        broadcast("config:updated", updated);
+        await cdpBridge?.pushDelta?.(updated);
+        return sendJson(res, 200, updated);
+      }
+
+      if (req.method === "POST" && pathname === "/api/system/purge-cache") {
+        if (!isAuthorized(req)) return sendJson(res, 401, { error: "Unauthorized" });
+        const result = await purgeSafeCache({ dataDir: store.dataDir, media });
+        return sendJson(res, 200, result);
+      }
+
+      if (req.method === "POST" && pathname === "/api/system/open-folder") {
+        if (!isAuthorized(req)) return sendJson(res, 401, { error: "Unauthorized" });
+        const body = await readJsonBody(req);
+        const target = resolveOpenFolderTarget(body.key, { dataDir: store.dataDir, workspaceDir });
+        if (!target) {
+          return sendJson(res, 400, { error: "Invalid folder key" });
+        }
+        await fsp.mkdir(target, { recursive: true });
+        if (openFolderDryRun || body.dryRun === true || process.platform !== "win32") {
+          return sendJson(res, 200, { opened: false, dryRun: true, target });
+        }
+        const child = spawn("explorer.exe", [target], { detached: true, stdio: "ignore", windowsHide: true });
+        child.unref?.();
+        return sendJson(res, 200, { opened: true, target });
+      }
+
+      if (req.method === "GET" && pathname === "/api/backup/list") {
+        return sendJson(res, 200, { snapshots: await backupManager.listSnapshots() });
+      }
+
+      if (req.method === "POST" && pathname === "/api/backup/create") {
+        if (!isAuthorized(req)) return sendJson(res, 401, { error: "Unauthorized" });
+        const snap = await backupManager.createSnapshot();
+        return sendJson(res, 201, snap);
+      }
+
+      if (req.method === "GET" && pathname === "/api/backup/export") {
+        if (!isAuthorized(req)) return sendJson(res, 401, { error: "Unauthorized" });
+        const bundle = await backupManager.exportBundle();
+        return sendJson(res, 200, bundle);
+      }
+
+      if (req.method === "POST" && pathname === "/api/backup/restore") {
+        if (!isAuthorized(req)) return sendJson(res, 401, { error: "Unauthorized" });
+        const body = await readJsonBody(req);
+        const result = body.id
+          ? await backupManager.restoreSnapshot(body.id)
+          : await backupManager.restoreFromBundle(body.bundle);
+        const updated = sanitizeConfigForClient(store.getConfig());
+        broadcast("config:updated", updated);
+        await cdpBridge?.pushDelta?.(updated);
+        return sendJson(res, 200, { ...result, config: updated });
+      }
+
+      if (req.method === "DELETE" && pathname.startsWith("/api/backup/")) {
+        if (!isAuthorized(req)) return sendJson(res, 401, { error: "Unauthorized" });
+        const id = decodeURIComponent(pathname.slice("/api/backup/".length));
+        const deleted = await backupManager.deleteSnapshot(id);
+        return sendJson(res, 200, { deleted });
       }
 
       if (req.method === "GET" && pathname === "/api/catalog/skills") {

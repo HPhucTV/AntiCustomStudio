@@ -12,7 +12,7 @@ test("server enforces Bearer token, Origin guard, Range 206, and telemetry API",
   const brainDir = await fs.mkdtemp(path.join(os.tmpdir(), "acs-srv-brain-"));
   const store = await createStore(dir);
   const media = await createMediaManager(dir);
-  const srv = await startStudioServer({ store, media, brainDir, port: 0, host: "127.0.0.1" });
+  const srv = await startStudioServer({ store, media, brainDir, openFolderDryRun: true, port: 0, host: "127.0.0.1" });
 
   try {
     const base = `http://127.0.0.1:${srv.port}`;
@@ -128,6 +128,60 @@ test("server enforces Bearer token, Origin guard, Range 206, and telemetry API",
     assert.equal(composeRes.saved, true);
     assert.ok(composeRes.prompt.includes("brainstorming"));
     assert.ok(composeRes.prompt.includes("Zero dependencies"));
+
+    // Phase 4 system, health, gpu-saver, open-folder & backup routes
+    const envRes = await (await fetch(`${base}/api/system/environment`)).json();
+    assert.equal(envRes.nodeVersion, process.version);
+
+    const diagRes = await (await fetch(`${base}/api/system/diagnostics`)).json();
+    assert.ok(diagRes.runtimes.some((r) => r.id === "node" && r.ok === true));
+
+    const healthRes = await (await fetch(`${base}/api/system/health`)).json();
+    assert.ok(healthRes.rssMB > 0);
+
+    const unauthGpu = await fetch(`${base}/api/system/gpu-saver`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled: true })
+    });
+    assert.equal(unauthGpu.status, 401);
+
+    const gpuRes = await (await fetch(`${base}/api/system/gpu-saver`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${srv.sessionToken}` },
+      body: JSON.stringify({ enabled: true })
+    })).json();
+    assert.equal(gpuRes.theme.surfaceMode, "pure-solid");
+    assert.equal(gpuRes.health.gpuSaverMode, true);
+
+    const openOk = await (await fetch(`${base}/api/system/open-folder`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${srv.sessionToken}` },
+      body: JSON.stringify({ key: "backups" })
+    })).json();
+    assert.equal(openOk.dryRun, true);
+    assert.ok(openOk.target.endsWith("backups"));
+
+    const openBad = await fetch(`${base}/api/system/open-folder`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${srv.sessionToken}` },
+      body: JSON.stringify({ key: "../../Windows" })
+    });
+    assert.equal(openBad.status, 400);
+
+    const snap = await (await fetch(`${base}/api/backup/create`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${srv.sessionToken}` }
+    })).json();
+    assert.ok(snap.id.startsWith("acs-backup-"));
+
+    const exp = await (await fetch(`${base}/api/backup/export`, {
+      headers: { Authorization: `Bearer ${srv.sessionToken}` }
+    })).json();
+    assert.equal(exp.payload.config.lockScreen.pinHash, undefined);
+
+    const listBak = await (await fetch(`${base}/api/backup/list`)).json();
+    assert.equal(listBak.snapshots.length, 1);
   } finally {
     await srv.close();
     await fs.rm(dir, { recursive: true, force: true });

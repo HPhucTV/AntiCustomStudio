@@ -75,7 +75,9 @@ flowchart LR
 
 ---
 
-## 5. Phase 4 — Telemetry, Sức khỏe, Chẩn đoán & Sao lưu Hệ thống
+## 5. Phase 4 — Telemetry, Sức khỏe, Chẩn đoán & Sao lưu Hệ thống (ĐÃ HOÀN THÀNH)
+
+* **Trạng thái:** **ĐÃ HOÀN THÀNH** (`system_diag.mjs`, `backup_manager.mjs`, 4 tab nhóm `HỆ THỐNG` trên Studio UI)
 
 * **Mục tiêu:** Hoàn thiện nhóm **HỆ THỐNG** an toàn, minh bạch và ổn định dài hạn.
 * **Các mốc công việc & Tệp mục tiêu:**

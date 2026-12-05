@@ -183,3 +183,50 @@ test("end-to-end Phase 3 workflow: forms 70 -> compose + save -> PreInvocation h
     await fs.rm(dir, { recursive: true, force: true });
   }
 });
+
+test("end-to-end Phase 4 workflow: backup -> change theme -> restore by id -> purge cache", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "acs-e2e-p4-"));
+  const store = await createStore(dir);
+  const media = await createMediaManager(dir);
+  const srv = await startStudioServer({ store, media, openFolderDryRun: true, port: 0 });
+
+  try {
+    const base = `http://127.0.0.1:${srv.port}`;
+    const { sessionToken } = await (await fetch(`${base}/api/health`)).json();
+
+    await fetch(`${base}/api/config`, {
+      method: "PATCH",
+      headers: { Authorization: `Bearer ${sessionToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ theme: { id: "aurora-mesh" } })
+    });
+
+    const snap = await (await fetch(`${base}/api/backup/create`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${sessionToken}` }
+    })).json();
+
+    await fetch(`${base}/api/config`, {
+      method: "PATCH",
+      headers: { Authorization: `Bearer ${sessionToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ theme: { id: "tokyo-night" } })
+    });
+
+    const restored = await (await fetch(`${base}/api/backup/restore`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${sessionToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ id: snap.id })
+    })).json();
+    assert.equal(restored.restored, true);
+    assert.equal(restored.config.theme.id, "aurora-mesh");
+
+    await fs.writeFile(path.join(dir, "studio_config.json.tmp.1234.aa"), "tmp", "utf8");
+    const purged = await (await fetch(`${base}/api/system/purge-cache`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${sessionToken}` }
+    })).json();
+    assert.equal(purged.removedTmp, 1);
+  } finally {
+    await srv.close();
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});

@@ -85,6 +85,9 @@ export function createDefaultConfig() {
     i18n: {
       enabled: false,
       customTerms: {}
+    },
+    health: {
+      gpuSaverMode: false
     }
   };
 }
@@ -189,6 +192,20 @@ export async function createStore(dataDir) {
       config.theme.fontId = p.fontId;
       config.media.activeId = p.wallpaperId;
       config.lockScreen.layoutId = p.lockLayoutId || "macos-frosted";
+      await writeAtomicJson(configPath, config);
+      return structuredClone(config);
+    },
+    async replaceConfig(nextConfig) {
+      const currentPinHash = config.lockScreen?.pinHash || "";
+      const currentPinSalt = config.lockScreen?.pinSalt || "";
+      const cleanNext = structuredClone(nextConfig || {});
+      if (cleanNext.lockScreen) {
+        delete cleanNext.lockScreen.pinHash;
+        delete cleanNext.lockScreen.pinSalt;
+      }
+      config = deepMerge(createDefaultConfig(), cleanNext);
+      config.lockScreen.pinHash = currentPinHash;
+      config.lockScreen.pinSalt = currentPinSalt;
       await writeAtomicJson(configPath, config);
       return structuredClone(config);
     },

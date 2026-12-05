@@ -14,6 +14,10 @@ let catalogForms = { total: 70, categories: [], presets: [], items: [] };
 let catalogRea = { total: 0, profiles: [], tools: [] };
 let catalogPlugins = { total: 0, plugins: [], conflicts: [] };
 let catalogGlossary = { enabled: false, defaults: {}, customTerms: {}, merged: {} };
+let sysEnv = null;
+let sysDiag = null;
+let sysHealth = null;
+let backupList = null;
 let liveComposedPrompt = "";
 let lockCleanup = null;
 
@@ -1251,6 +1255,271 @@ function renderPluginsView(container) {
   };
 }
 
+function formatBytes(bytes) {
+  const n = Number(bytes) || 0;
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+async function renderProfileEnvView(container) {
+  if (!sysEnv) {
+    container.innerHTML = `<div class="card"><span class="muted">Đang tải thông tin môi trường...</span></div>`;
+    sysEnv = await api("./api/system/environment");
+    if (activeView !== "profile-env") return;
+  }
+  const e = sysEnv;
+  container.innerHTML = `
+    <div class="section-header">
+      <div>
+        <h2>Hồ sơ & Môi trường</h2>
+        <span class="muted">Thông tin cấu hình cục bộ — Tuyệt đối không đọc cookie hay token đăng nhập Google</span>
+      </div>
+      <button class="btn-ghost" id="refreshEnvBtn">Làm mới</button>
+    </div>
+    <div class="card-grid">
+      <div class="card"><span class="muted">Antigravity Desktop</span><strong>v${escapeHtml(e.antigravityVersion)}</strong><small class="muted mono">${escapeHtml(e.antigravityInstallDir)}</small></div>
+      <div class="card"><span class="muted">Runtime & Hệ điều hành</span><strong>Node ${escapeHtml(e.nodeVersion)}</strong><small class="muted">${escapeHtml(e.platform)} • ${escapeHtml(e.arch)}</small></div>
+      <div class="card"><span class="muted">Sidecar Loopback</span><strong>127.0.0.1:${e.sidecarPort}</strong><small class="muted">Uptime: ${e.uptimeSec}s • CDP Port: ${e.cdpPortConfigured || "Chưa bật"}</small></div>
+    </div>
+    <div class="card">
+      <strong>Đường dẫn Cục bộ</strong>
+      <div class="kv-grid">
+        <div class="kv-row"><span class="muted">Workspace hiện tại</span><span class="mono">${escapeHtml(e.workspaceDir)}</span></div>
+        <div class="kv-row"><span class="muted">Thư mục Dữ liệu Studio</span><span class="mono">${escapeHtml(e.dataDir)}</span></div>
+        <div class="kv-row"><span class="muted">Thư mục Plugins</span><span class="mono">${escapeHtml(e.pluginsDir)}</span></div>
+        <div class="kv-row"><span class="muted">Thư mục Skills</span><span class="mono">${escapeHtml(e.skillsDir)}</span></div>
+      </div>
+    </div>`;
+  document.getElementById("refreshEnvBtn").onclick = async () => {
+    sysEnv = await api("./api/system/environment");
+    renderProfileEnvView(container);
+  };
+}
+
+async function renderHealthView(container) {
+  if (!sysHealth) {
+    container.innerHTML = `<div class="card"><span class="muted">Đang đo sức khỏe hệ thống...</span></div>`;
+    sysHealth = await api("./api/system/health");
+    if (activeView !== "health") return;
+  }
+  const h = sysHealth;
+  container.innerHTML = `
+    <div class="section-header">
+      <div>
+        <h2>Sức khỏe & Tối ưu</h2>
+        <span class="muted">Giám sát tài nguyên tiến trình Sidecar, dung lượng cache và chế độ tiết kiệm GPU</span>
+      </div>
+      <button class="btn-ghost" id="refreshHealthBtn">Đo lại</button>
+    </div>
+    <div class="card-grid">
+      <div class="card"><span class="muted">RAM tiến trình (RSS)</span><strong style="font-size:20px">${h.rssMB} MB</strong><small class="muted">Heap: ${h.heapUsedMB} / ${h.heapTotalMB} MB</small></div>
+      <div class="card"><span class="muted">Kho Media cục bộ</span><strong style="font-size:20px">${formatBytes(h.mediaBytes)}</strong><small class="muted">${h.mediaFiles} tệp • Uptime ${h.uptimeSec}s</small></div>
+      <div class="card"><span class="muted">Bản sao lưu & Tệp tạm</span><strong style="font-size:20px">${formatBytes(h.backupBytes)}</strong><small class="muted">${h.tmpFiles} tệp .tmp đang chờ dọn</small></div>
+    </div>
+    <div class="card">
+      <div class="section-header">
+        <div>
+          <strong>Chế độ Tiết kiệm GPU (GPU Saver Mode)</strong>
+          <div class="muted">Chuyển bề mặt về Pure Solid, giảm mật độ hạt FX xuống Low và tạm dừng video khi ẩn cửa sổ.</div>
+        </div>
+        <button class="btn" id="toggleGpuSaverBtn">${h.gpuSaverMode ? "Đang bật (Tắt)" : "Bật Tiết kiệm GPU"}</button>
+      </div>
+    </div>
+    <div class="card">
+      <div class="section-header">
+        <div>
+          <strong>Dọn Cache An toàn</strong>
+          <div class="muted">Chỉ xóa tệp <code>.tmp.*</code> và tệp mồ côi trong <code>user_media/</code>; giữ nguyên cấu hình, media đã gắn và bản sao lưu.</div>
+        </div>
+        <button class="btn-ghost" id="purgeCacheBtn">Dọn cache ngay</button>
+      </div>
+      <div id="healthActionMsg" class="muted"></div>
+    </div>`;
+
+  document.getElementById("refreshHealthBtn").onclick = async () => {
+    sysHealth = await api("./api/system/health");
+    renderHealthView(container);
+  };
+  document.getElementById("toggleGpuSaverBtn").onclick = async () => {
+    await api("./api/system/gpu-saver", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled: !h.gpuSaverMode })
+    });
+    sysHealth = await api("./api/system/health");
+    await refresh();
+  };
+  document.getElementById("purgeCacheBtn").onclick = async () => {
+    const res = await api("./api/system/purge-cache", { method: "POST" });
+    sysHealth = await api("./api/system/health");
+    await renderHealthView(container);
+    const msg = document.getElementById("healthActionMsg");
+    if (msg) msg.textContent = `Đã dọn ${res.removedTmp} tệp tạm và ${res.removedOrphans} tệp mồ côi (giải phóng ${formatBytes(res.freedBytes)}).`;
+  };
+}
+
+async function renderSystemView(container) {
+  if (!sysDiag) {
+    container.innerHTML = `<div class="card"><span class="muted">Đang kiểm tra các công cụ trên máy...</span></div>`;
+    sysDiag = await api("./api/system/diagnostics");
+    if (activeView !== "system") return;
+  }
+  const d = sysDiag;
+  const folderButtons = [
+    ["data", "Dữ liệu Studio"],
+    ["media", "Kho Media"],
+    ["backups", "Thư mục Backup"],
+    ["workspace", "Workspace"],
+    ["plugins", "Plugins"],
+    ["skills", "Skills"]
+  ];
+  container.innerHTML = `
+    <div class="section-header">
+      <div>
+        <h2>Quản trị Máy tính (Chẩn đoán chỉ đọc)</h2>
+        <span class="muted">Cổng Sidecar: ${d.sidecarPort} • CDP: ${d.cdpReachable ? "Đang mở" : "Chưa bật"}</span>
+      </div>
+      <button class="btn-ghost" id="reprobeRuntimesBtn">Kiểm tra lại</button>
+    </div>
+    <div class="card-grid">
+      ${d.runtimes.map((r) => `
+        <div class="card">
+          <div class="section-header">
+            <strong>${escapeHtml(r.label)}</strong>
+            <span class="${r.ok ? "status-ok" : "status-bad"}">${r.ok ? "✓ Sẵn sàng" : "✗ Không thấy"}</span>
+          </div>
+          <small class="muted mono">${escapeHtml(r.version || "Chưa cài hoặc chưa có trong PATH")}</small>
+        </div>
+      `).join("")}
+    </div>
+    <div class="card">
+      <strong>Mở nhanh Thư mục trên Windows Explorer</strong>
+      <div class="pill-row">
+        ${folderButtons.map(([k, label]) => `<button class="btn-ghost" data-open-folder="${k}">${escapeHtml(label)}</button>`).join("")}
+      </div>
+      <div id="openFolderMsg" class="muted"></div>
+    </div>`;
+
+  document.getElementById("reprobeRuntimesBtn").onclick = async () => {
+    sysDiag = await api("./api/system/diagnostics?refresh=1");
+    renderSystemView(container);
+  };
+  container.querySelectorAll("[data-open-folder]").forEach((b) => {
+    b.onclick = async () => {
+      const res = await api("./api/system/open-folder", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ key: b.dataset.openFolder })
+      });
+      const msg = document.getElementById("openFolderMsg");
+      if (msg) msg.textContent = res.target ? `Thư mục: ${res.target}` : "Không mở được thư mục.";
+    };
+  });
+}
+
+async function renderBackupView(container) {
+  if (!backupList) {
+    container.innerHTML = `<div class="card"><span class="muted">Đang tải danh sách bản sao lưu...</span></div>`;
+    backupList = (await api("./api/backup/list")).snapshots || [];
+    if (activeView !== "backup") return;
+  }
+  container.innerHTML = `
+    <div class="section-header">
+      <div>
+        <h2>Bảo mật & Sao lưu (SHA-256)</h2>
+        <span class="muted">Lưu tối đa 10 snapshot atomic gần nhất • Tự loại bỏ mã PIN hash khi xuất JSON</span>
+      </div>
+      <div class="pill-row">
+        <button class="btn" id="createSnapshotBtn">+ Tạo snapshot</button>
+        <button class="btn-ghost" id="exportBackupBtn">Xuất JSON</button>
+        <label class="btn-ghost" style="cursor:pointer;">
+          Nhập JSON
+          <input type="file" id="importBackupInput" accept=".json" style="display:none" />
+        </label>
+        <button class="btn-ghost" id="factoryResetBtn">Khôi phục mặc định</button>
+      </div>
+    </div>
+    <div id="backupStatusMsg" class="muted"></div>
+    <div class="card-grid">
+      ${backupList.length === 0 ? `<div class="card"><span class="muted">Chưa có snapshot sao lưu nào.</span></div>` : ""}
+      ${backupList.map((s) => `
+        <div class="card">
+          <div class="section-header">
+            <strong class="mono">${escapeHtml(s.id)}</strong>
+            <span class="${s.valid ? "status-ok" : "status-bad"}">${s.valid ? "✓ SHA-256 OK" : "✗ Lỗi"}</span>
+          </div>
+          <small class="muted">${escapeHtml(s.createdAt)} • ${formatBytes(s.sizeBytes)}</small>
+          <small class="muted mono">sha256: ${escapeHtml(s.sha256.slice(0, 16))}...</small>
+          <div class="pill-row">
+            <button class="btn" data-restore-snap="${escapeHtml(s.id)}">Khôi phục</button>
+            <button class="btn-ghost" data-del-snap="${escapeHtml(s.id)}">Xóa</button>
+          </div>
+        </div>
+      `).join("")}
+    </div>`;
+
+  document.getElementById("createSnapshotBtn").onclick = async () => {
+    await api("./api/backup/create", { method: "POST" });
+    backupList = (await api("./api/backup/list")).snapshots || [];
+    renderBackupView(container);
+  };
+  document.getElementById("exportBackupBtn").onclick = async () => {
+    const bundle = await api("./api/backup/export");
+    const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `anticustom-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+  document.getElementById("importBackupInput").onchange = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const bundle = JSON.parse(await file.text());
+      const res = await api("./api/backup/restore", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ bundle })
+      });
+      if (res.error) {
+        document.getElementById("backupStatusMsg").textContent = `Lỗi khôi phục: ${res.error}`;
+        return;
+      }
+      backupList = (await api("./api/backup/list")).snapshots || [];
+      await refresh();
+    } catch (err) {
+      document.getElementById("backupStatusMsg").textContent = `File JSON không hợp lệ: ${err.message}`;
+    }
+  };
+  document.getElementById("factoryResetBtn").onclick = async () => {
+    if (!confirm("Khôi phục toàn bộ cấu hình về mặc định?")) return;
+    await api("./api/config/reset", { method: "POST" });
+    await refresh();
+  };
+  container.querySelectorAll("[data-restore-snap]").forEach((b) => {
+    b.onclick = async () => {
+      if (!confirm(`Khôi phục cấu hình từ ${b.dataset.restoreSnap}?`)) return;
+      await api("./api/backup/restore", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: b.dataset.restoreSnap })
+      });
+      backupList = (await api("./api/backup/list")).snapshots || [];
+      await refresh();
+    };
+  });
+  container.querySelectorAll("[data-del-snap]").forEach((b) => {
+    b.onclick = async () => {
+      await api(`./api/backup/${encodeURIComponent(b.dataset.delSnap)}`, { method: "DELETE" });
+      backupList = (await api("./api/backup/list")).snapshots || [];
+      renderBackupView(container);
+    };
+  });
+}
+
 function render() {
   stopLockTimers();
   applyStudioPreviewVariables();
@@ -1266,6 +1535,10 @@ function render() {
 
   if (activeView === "themes") return renderThemesView(container);
   if (activeView === "overview") return renderOverviewTelemetryView(container);
+  if (activeView === "profile-env") return renderProfileEnvView(container);
+  if (activeView === "health") return renderHealthView(container);
+  if (activeView === "system") return renderSystemView(container);
+  if (activeView === "backup") return renderBackupView(container);
   if (activeView === "media") return renderMediaView(container);
   if (activeView === "lockscreen") return renderLockScreenView(container);
   if (activeView === "audio") return renderAudioView(container);
@@ -1274,11 +1547,7 @@ function render() {
   if (activeView === "plugins") return renderPluginsView(container);
   if (activeView === "profiles") return renderProfilesView(container);
 
-  container.innerHTML = `
-    <div class="card">
-      <h3>Phân hệ thuộc lộ trình Phase 4</h3>
-      <p class="muted">Đã hoàn tất Phase 1–3! Tab này (Nhóm HỆ THỐNG nâng cao) thuộc lộ trình Phase 4.</p>
-    </div>`;
+  container.innerHTML = `<div class="card"><span class="muted">Không tìm thấy phân hệ.</span></div>`;
 }
 
 async function refresh() {
