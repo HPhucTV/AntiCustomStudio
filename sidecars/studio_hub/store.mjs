@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import crypto from "node:crypto";
+import { detectAccountSwitch } from "./quota_parser.mjs";
 
 const PROFILE_IDS = ["U1", "U2", "U3", "U4", "U5", "U6", "U7", "U8"];
 
@@ -17,7 +18,8 @@ export function createDefaultConfig() {
       surfaceMode: "liquid-glass",
       fontId: "auto",
       wallpaperId: null,
-      lockLayoutId: "macos-frosted"
+      lockLayoutId: "macos-frosted",
+      quotaAnchor: null
     };
   }
   return {
@@ -44,12 +46,15 @@ export function createDefaultConfig() {
     },
     tokenPool: {
       limit5hTokens: 50000000,
+      limitWeeklyTokens: 250000000,
       cacheReadWeight: 0.05,
       contextWindowOverride: 0,
       warnRemainingPct: 20,
       softGateEnabled: false,
       softGateMode: "warn",
       showInlineBar: true,
+      showWeeklyInBar: false,
+      cacheDisplayMode: "latest",
       windowResetAtMs: 0,
       calibratedV2: true
     },
@@ -178,6 +183,46 @@ export async function createStore(dataDir) {
       config = deepMerge(config, sanitizedPartial);
       await writeAtomicJson(configPath, config);
       return structuredClone(config);
+    },
+    getActiveQuotaAnchor() {
+      const profile = config.profiles?.[config.activeProfileId];
+      return profile?.quotaAnchor ? structuredClone(profile.quotaAnchor) : null;
+    },
+    async syncQuotaAnchor({ source = "dom-sync", groups = null, fiveHour = null, weekly = null, syncedAtMs = Date.now() } = {}) {
+      const profileId = config.activeProfileId;
+      const profile = config.profiles[profileId];
+      const prevAnchor = profile?.quotaAnchor || null;
+      const switchCheck = detectAccountSwitch(prevAnchor, { primary: { fiveHour, weekly } }, syncedAtMs);
+
+      const nextAnchor = {
+        source,
+        syncedAtMs,
+        fiveHour: fiveHour || (switchCheck.switched ? null : prevAnchor?.fiveHour || null),
+        weekly: weekly || (switchCheck.switched ? null : prevAnchor?.weekly || null),
+        groups: groups || (switchCheck.switched ? null : prevAnchor?.groups || null)
+      };
+
+      profile.quotaAnchor = nextAnchor;
+      await writeAtomicJson(configPath, config);
+      return {
+        anchor: structuredClone(nextAnchor),
+        accountSwitched: switchCheck.switched,
+        switchReason: switchCheck.reason
+      };
+    },
+    async resetAccountQuota({ nowMs = Date.now() } = {}) {
+      const profileId = config.activeProfileId;
+      const profile = config.profiles[profileId];
+      const nextAnchor = {
+        source: "account-reset",
+        syncedAtMs: nowMs,
+        fiveHour: { remainingPct: 100, resetAtMs: 0, refreshInText: "" },
+        weekly: { remainingPct: 100, resetAtMs: 0, refreshInText: "" },
+        groups: null
+      };
+      profile.quotaAnchor = nextAnchor;
+      await writeAtomicJson(configPath, config);
+      return structuredClone(nextAnchor);
     },
     async setLockPinHashes(pinHash, pinSalt) {
       config.lockScreen.pinHash = String(pinHash || "");

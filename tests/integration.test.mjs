@@ -3,30 +3,50 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { createStore } from "../sidecars/studio_hub/store.mjs";
 import { createMediaManager } from "../sidecars/studio_hub/media_manager.mjs";
 import { startStudioServer } from "../sidecars/studio_hub/server.mjs";
 import { handleStopHook } from "../hooks/stop_notify.mjs";
 import { evaluateBudgetHook } from "../hooks/pre_invocation_budget.mjs";
 
-test("end-to-end Phase 1 workflow: boot -> telemetry -> upload -> switch profile -> patch tokenPool", async () => {
+function pbVarint(fieldNum, val) {
+  let v = BigInt(val);
+  const out = [];
+  let tag = BigInt((fieldNum << 3) | 0);
+  while (tag >= 0x80n) { out.push(Number((tag & 0x7fn) | 0x80n)); tag >>= 7n; }
+  out.push(Number(tag));
+  while (v >= 0x80n) { out.push(Number((v & 0x7fn) | 0x80n)); v >>= 7n; }
+  out.push(Number(v));
+  return Buffer.from(out);
+}
+function pbBytes(fieldNum, buf) {
+  let len = BigInt(buf.length);
+  const out = [];
+  let tag = BigInt((fieldNum << 3) | 2);
+  while (tag >= 0x80n) { out.push(Number((tag & 0x7fn) | 0x80n)); tag >>= 7n; }
+  out.push(Number(tag));
+  while (len >= 0x80n) { out.push(Number((len & 0x7fn) | 0x80n)); len >>= 7n; }
+  out.push(Number(len));
+  return Buffer.concat([Buffer.from(out), buf]);
+}
+
+test("end-to-end Phase 1 workflow: boot -> SQLite telemetry -> upload -> switch profile -> patch tokenPool", async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "acs-e2e-"));
-  const brainDir = await fs.mkdtemp(path.join(os.tmpdir(), "acs-e2e-brain-"));
-  const convDir = path.join(brainDir, "conv-e2e", ".system_generated", "logs");
-  await fs.mkdir(convDir, { recursive: true });
-  const nowStr = new Date().toISOString();
-  await fs.writeFile(
-    path.join(convDir, "transcript.jsonl"),
-    [
-      JSON.stringify({ step_index: 1, source: "USER", status: "DONE", created_at: new Date(Date.now() - 2000).toISOString() }),
-      JSON.stringify({ step_index: 2, source: "MODEL", status: "DONE", created_at: nowStr, model: "gemini-4-hydrogen", input_tokens: 20000, cache_read_tokens: 80000, output_tokens: 220 })
-    ].join("\n"),
-    "utf8"
-  );
+  const conversationsDir = await fs.mkdtemp(path.join(os.tmpdir(), "acs-e2e-db-"));
+  const db = new DatabaseSync(path.join(conversationsDir, "conv-e2e.db"));
+  db.exec("CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type TEXT, status TEXT, metadata BLOB); CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB, size INTEGER);");
+  const nowSec = Math.floor(Date.now() / 1000);
+  db.prepare("INSERT INTO steps VALUES (1, 'PLANNER_RESPONSE', 'DONE', ?)").run(pbBytes(1, pbVarint(1, nowSec)));
+  const usage = Buffer.concat([pbVarint(2, 20000), pbVarint(3, 220), pbVarint(5, 80000)]);
+  const m1 = Buffer.concat([pbBytes(4, usage), pbBytes(9, pbBytes(10, pbVarint(4, 1_000_000))), pbBytes(12, pbVarint(1, 2))]);
+  const top = Buffer.concat([pbBytes(1, m1), pbVarint(2, 1)]);
+  db.prepare("INSERT INTO gen_metadata VALUES (0, ?, ?)").run(top, top.length);
+  db.close();
 
   const store = await createStore(dir);
   const media = await createMediaManager(dir);
-  const srv = await startStudioServer({ store, media, brainDir, port: 0 });
+  const srv = await startStudioServer({ store, media, conversationsDir, port: 0 });
 
   try {
     const base = `http://127.0.0.1:${srv.port}`;
@@ -39,9 +59,9 @@ test("end-to-end Phase 1 workflow: boot -> telemetry -> upload -> switch profile
     assert.ok(html.includes("AntiCustom Studio"));
 
     const tel = await (await fetch(`${base}/api/telemetry/summary`)).json();
-    assert.equal(tel.cache.hitPct, 80.0);
-    assert.equal(tel.context.fillPct, 10.0);
-    assert.ok(tel.compact.speedLabel.includes("tok/s"));
+    assert.equal(tel.cache.latestPct, 80.0);
+    assert.equal(tel.context.pct, 10.0);
+    assert.equal(tel.speed.tokPerSec, 110.0);
 
     const upload = await fetch(`${base}/api/media/upload`, {
       method: "POST",
@@ -70,7 +90,7 @@ test("end-to-end Phase 1 workflow: boot -> telemetry -> upload -> switch profile
   } finally {
     await srv.close();
     await fs.rm(dir, { recursive: true, force: true });
-    await fs.rm(brainDir, { recursive: true, force: true });
+    await fs.rm(conversationsDir, { recursive: true, force: true });
   }
 });
 

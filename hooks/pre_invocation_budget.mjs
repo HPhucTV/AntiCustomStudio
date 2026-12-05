@@ -1,9 +1,9 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { collectTelemetry } from "../sidecars/studio_hub/telemetry.mjs";
+import { collectTelemetry, getDefaultConversationsDir } from "../sidecars/studio_hub/telemetry.mjs";
 
-export async function evaluateBudgetHook({ dataDir, brainDir, nowMs } = {}) {
+export async function evaluateBudgetHook({ dataDir, conversationsDir = getDefaultConversationsDir(), nowMs } = {}) {
   const configPath = path.join(dataDir, "studio_config.json");
   let config;
   try {
@@ -28,12 +28,14 @@ export async function evaluateBudgetHook({ dataDir, brainDir, nowMs } = {}) {
 
   const tokenPool = config?.tokenPool;
   if (tokenPool?.softGateEnabled) {
-    const telemetry = await collectTelemetry({ brainDir, tokenPool, nowMs });
+    const activeProfile = config?.profiles?.[config?.activeProfileId];
+    const quotaAnchor = activeProfile?.quotaAnchor || null;
+    const telemetry = await collectTelemetry({ conversationsDir, tokenPool, quotaAnchor, nowMs });
     const rem = telemetry.window5h.remainingPct;
     const warnAt = Number(tokenPool.warnRemainingPct ?? 20);
 
     if (rem <= warnAt) {
-      const msg = `[AntiCustom Studio] Pool Token 5h cá nhân còn ${rem}% (${telemetry.window5h.usedTokens.toLocaleString("en-US")} / ${telemetry.window5h.limitTokens.toLocaleString("en-US")} tokens). Khuyến nghị dùng /compact hoặc nghỉ ngắn (${telemetry.window5h.resetInMinutes} phút nữa hồi dần).`;
+      const msg = `[AntiCustom Studio] Pool Token 5h còn ${rem}% (${telemetry.window5h.weightedTokens.toLocaleString("en-US")} / ${telemetry.window5h.limitTokens.toLocaleString("en-US")} tokens · hồi sau ${telemetry.window5h.countdownText}). Khuyến nghị dùng /compact hoặc nghỉ ngắn.`;
       if (tokenPool.softGateMode === "block" && rem <= 0) {
         return {
           injectSteps: [...injectSteps, { errorMessage: { userMessage: msg } }],

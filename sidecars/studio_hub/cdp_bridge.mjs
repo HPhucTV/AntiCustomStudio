@@ -238,19 +238,36 @@ function pageRuntimeBootstrap(owner, hash, bindingName, initialState) {
     }
 
     const t = state.telemetry || {};
-    const c = t.compact || {
-      poolLabel: "5h 100%",
-      speedLabel: "— tok/s",
-      cacheLabel: "Cache 0.0%",
-      contextLabel: "0%"
-    };
-    var ctxPct = t.context?.fillPct ?? 0;
-    var win = t.window5h || {};
-    var tipLines = [
+    const win5h = t.window5h || {};
+    const winW = t.windowWeekly || {};
+    const speed = t.speed || {};
+    const cache = t.cache || {};
+    const ctx = t.context || {};
+    const tokens = t.tokens || {};
+
+    const ctxPct = Number(ctx.pct ?? 0);
+    const pool5hLabel = `5h ${win5h.remainingPct ?? 100}%`;
+    const poolWLabel = t.showWeeklyInBar ? `W ${winW.remainingPct ?? 100}%` : "";
+    const speedLabel = speed.tokPerSec > 0 ? `${speed.tokPerSec} tok/s` : "— tok/s";
+    const cacheLabel = `Cache ${Number(cache.displayPct ?? 0).toFixed(1)}%`;
+    const ctxLabel = `${Math.round(ctxPct)}%`;
+    const sourceLabel = win5h.source === "dom-sync"
+      ? "Đã đồng bộ Model Settings"
+      : win5h.source === "manual"
+        ? "Hiệu chuẩn tay"
+        : win5h.source === "auto-reset"
+          ? "Tự động hồi 100%"
+          : win5h.source === "account-reset"
+            ? "Tài khoản mới (100%)"
+            : "Ước lượng SQLite";
+
+    const tipLines = [
       "AntiCustom Studio — Bấm để mở Studio",
-      "Model: " + (t.context?.modelLabel || "—") + " • Context: " + (t.context?.usedTokens || 0).toLocaleString("en-US") + " / " + (t.context?.limitTokens || 1000000).toLocaleString("en-US") + " (" + Math.round(ctxPct) + "%)",
-      "Pool 5h: còn " + (win.remainingPct ?? 100) + "% (" + (win.usedTokens || 0).toLocaleString("en-US") + " / " + (win.limitTokens || 50000000).toLocaleString("en-US") + ") • hồi " + (win.resetLabel || "5h"),
-      "Tốc độ gần đây: " + (c.speedLabel || "— tok/s") + " • Cache Hit: " + (t.cache?.hitPct ?? 0) + "%"
+      `Model: ${t.modelDisplayName || "—"} • Context: ${(ctx.usedTokens || 0).toLocaleString("en-US")} / ${(ctx.maxTokens || 1000000).toLocaleString("en-US")} (${Math.round(ctxPct)}%)`,
+      `5h Quota (${sourceLabel}): còn ${win5h.remainingPct ?? 100}% • hồi ${win5h.countdownText || "--"}`,
+      `Weekly Quota: còn ${winW.remainingPct ?? 100}% • hồi ${winW.countdownText || "--"}`,
+      `Decode: ${speed.tokPerSec || 0} tok/s (TTFT ${speed.avgTtftSec || 0}s) • Cache (${cache.displayMode === "session" ? "Cả phiên" : "Lượt cuối"}): ${Number(cache.displayPct ?? 0).toFixed(1)}%`,
+      `Think: ${(tokens.sessionThinkTokens || 0).toLocaleString("en-US")} • Reply: ${(tokens.sessionReplyTokens || 0).toLocaleString("en-US")}`
     ];
 
     const shadow = tokenHost.shadowRoot;
@@ -270,13 +287,14 @@ function pageRuntimeBootstrap(owner, hash, bindingName, initialState) {
         .ctx { display:inline-flex;align-items:center;gap:4px; }
       </style>
       <button type="button" class="strip" title="${esc(tipLines.join("\n"))}">
-        <span>${esc(c.poolLabel)}</span>
+        <span>${esc(pool5hLabel)}</span>
+        ${poolWLabel ? `<span class="sep">·</span><span>${esc(poolWLabel)}</span>` : ""}
         <span class="sep">·</span>
-        <span>${esc(c.speedLabel)}</span>
+        <span>${esc(speedLabel)}</span>
         <span class="sep">·</span>
-        <span>${esc(c.cacheLabel)}</span>
+        <span>${esc(cacheLabel)}</span>
         <span class="sep">·</span>
-        <span class="ctx">${buildRadialSvg(ctxPct)}<span>${esc(c.contextLabel)}</span></span>
+        <span class="ctx">${buildRadialSvg(ctxPct)}<span>${esc(ctxLabel)}</span></span>
       </button>`;
     const btn = shadow.querySelector("button.strip");
     if (btn) btn.onclick = () => openStudioModal();
@@ -554,10 +572,27 @@ function pageRuntimeBootstrap(owner, hash, bindingName, initialState) {
     }
   }
 
+  let lastQuotaDomText = "";
+  function scanVisibleQuotaDom() {
+    if (disposed) return;
+    const raw = document.body?.textContent || "";
+    if (!raw.includes("Limit Remaining")) return;
+    const visibleText = document.body?.innerText || "";
+    const idx = visibleText.search(/(?:Gemini Models|Claude and GPT Models|Weekly Limit Remaining|Five Hour Limit Remaining|5-Hour Limit Remaining)/i);
+    if (idx < 0) return;
+    const slice = visibleText.slice(Math.max(0, idx - 40), idx + 2400).trim();
+    if (!slice || slice === lastQuotaDomText) return;
+    lastQuotaDomText = slice;
+    invokeSidecar({ action: "syncQuotaDom", rawText: slice }, 5000).catch(() => {});
+  }
+
   document.addEventListener("visibilitychange", onVisibilityChange);
   window.addEventListener("keydown", onKeyDown, true);
   const stripTimer = setInterval(() => {
-    if (!disposed) syncTokenStrip();
+    if (!disposed) {
+      syncTokenStrip();
+      scanVisibleQuotaDom();
+    }
   }, 2500);
 
   applyState(initialState);

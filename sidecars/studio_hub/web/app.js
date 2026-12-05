@@ -327,16 +327,47 @@
     }
   }
 
+  function buildCompactLabels(t) {
+    var win5h = (t && t.window5h) || {};
+    var winW = (t && t.windowWeekly) || {};
+    var speed = (t && t.speed) || {};
+    var cache = (t && t.cache) || {};
+    var ctx = (t && t.context) || {};
+    var pool5h = "5h " + (win5h.remainingPct ?? 100) + "%";
+    var poolLabel = (t && t.showWeeklyInBar) ? (pool5h + " · W " + (winW.remainingPct ?? 100) + "%") : pool5h;
+    var speedLabel = (speed.tokPerSec > 0) ? (speed.tokPerSec + " tok/s") : "— tok/s";
+    var cacheLabel = "Cache " + Number(cache.displayPct ?? 0).toFixed(1) + "%";
+    var ctxPct = Number(ctx.pct ?? 0);
+    var contextLabel = Math.round(ctxPct) + "%";
+    return { poolLabel: poolLabel, speedLabel: speedLabel, cacheLabel: cacheLabel, contextLabel: contextLabel, ctxPct: ctxPct };
+  }
+
+  function buildQuotaRingSvg(pct) {
+    var clamped = Math.max(0, Math.min(100, Number(pct || 0)));
+    var r = 14;
+    var circ = 2 * Math.PI * r;
+    var dash = (clamped / 100) * circ;
+    var color = clamped >= 30 ? "#4ade80" : (clamped >= 15 ? "#fbbf24" : "#f87171");
+    return '<svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true">' +
+      '<circle cx="18" cy="18" r="' + r + '" fill="none" stroke="rgba(255,255,255,0.14)" stroke-width="3.5"/>' +
+      '<circle cx="18" cy="18" r="' + r + '" fill="none" stroke="' + color + '" stroke-width="3.5" ' +
+      'stroke-dasharray="' + dash.toFixed(1) + " " + circ.toFixed(1) + '" stroke-linecap="round" transform="rotate(-90 18 18)"/>' +
+      "</svg>";
+  }
+
+  function formatQuotaSource(source) {
+    if (source === "dom-sync") return { text: "Đã đồng bộ Model Settings", cls: "ok" };
+    if (source === "manual") return { text: "Hiệu chuẩn tay", cls: "ok" };
+    if (source === "auto-reset") return { text: "Tự động hồi 100%", cls: "ok" };
+    if (source === "account-reset") return { text: "Tài khoản mới (100%)", cls: "ok" };
+    return { text: "Ước lượng SQLite (Mở Settings → Models để đồng bộ)", cls: "warn" };
+  }
+
   function renderAntigravityMockPreview() {
     var activeMedia = mediaItems.find(function (m) { return m.id === state.media?.activeId; });
-    var compact = (telemetry && telemetry.compact) || {
-      poolLabel: "5h 100%",
-      speedLabel: "— tok/s",
-      cacheLabel: "Cache 0.0%",
-      contextLabel: "0%"
-    };
-    var ctxPct = telemetry?.context?.fillPct ?? 0;
-    var modelLabel = escapeHtml(telemetry?.context?.modelLabel || "Gemini 4 Neon");
+    var compact = buildCompactLabels(telemetry);
+    var ctxPct = compact.ctxPct;
+    var modelLabel = escapeHtml((telemetry && telemetry.modelDisplayName) || "Gemini 4 Neon");
     var profile = (state.profiles && state.profiles[state.activeProfileId]) || DEFAULT_FALLBACK_STATE.profiles.U1;
     var greeting = escapeHtml(profile.greeting || "Chào mừng chủ nhân về nhà");
 
@@ -469,10 +500,15 @@
   }
 
   function renderOverviewTelemetryView(container) {
-    var t = telemetry;
-    var w = (t && t.window5h) || { remainingPct: 100, usedTokens: 0, limitTokens: 50000000, resetInMinutes: 300, resetLabel: "5h", turnCount: 0, emaTokensPerHour: 0, status: "healthy" };
+    var t = telemetry || {};
+    var w5 = t.window5h || { remainingPct: 100, weightedTokens: 0, limitTokens: 50000000, countdownText: "--", source: "sqlite-estimate" };
+    var wW = t.windowWeekly || { remainingPct: 100, weightedTokens: 0, limitTokens: 250000000, countdownText: "--", source: "sqlite-estimate" };
+    var speed = t.speed || { tokPerSec: 0, lastTokPerSec: 0, avgTtftSec: 0, sampleCount: 0 };
+    var cache = t.cache || { latestPct: 0, sessionPct: 0, displayPct: 0, displayMode: "latest", sessionCachedIn: 0 };
+    var ctx = t.context || { usedTokens: 0, maxTokens: 1000000, pct: 0 };
+    var tokens = t.tokens || { latestOut: 0, sessionThinkTokens: 0, sessionReplyTokens: 0 };
     var pool = state.tokenPool || DEFAULT_FALLBACK_STATE.tokenPool;
-    var lt = t && t.lastTurn;
+    var srcInfo = formatQuotaSource(w5.source);
     var presets = [
       { label: "Nhẹ 25M", value: 25000000 },
       { label: "Tiêu chuẩn 50M", value: 50000000 },
@@ -481,26 +517,59 @@
     ];
 
     container.innerHTML =
-      '<div class="section-header"><div><h2>Tổng quan &amp; Pool Token 5h Cá nhân</h2><span class="muted">Đọc từ transcript.jsonl cục bộ (Quét ' + (t?.scannedFiles ?? 0) + " phiên • " + (w.turnCount ?? 0) + ' lượt gọi trong 5h)</span></div>' +
-      '<div class="pill-row"><button type="button" class="btn-ghost" id="reset5hWindowBtn">↻ Đặt lại mốc 5h về 100%</button><button type="button" class="btn" id="refreshTelemetryBtn">Làm mới</button></div></div>' +
+      '<div class="section-header">' +
+        '<div><h2>Tổng quan &amp; Quota Model Settings</h2><span class="muted">Đọc SQLite conversations/*.db (' + (t.conversationCount ?? 0) + ' phiên) • Đồng bộ tự động khi mở Settings → Models</span></div>' +
+        '<div class="pill-row">' +
+          '<button type="button" class="btn-ghost" id="accountSwitchedBtn">👤 Đã đổi tài khoản (Reset 100%)</button>' +
+          '<button type="button" class="btn" id="refreshTelemetryBtn">Làm mới</button>' +
+        '</div>' +
+      "</div>" +
       renderAntigravityMockPreview() +
+      '<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">' +
+        '<span class="source-pill ' + srcInfo.cls + '">● ' + escapeHtml(srcInfo.text) + "</span>" +
+        '<div class="pill-row">' +
+          '<button type="button" class="pill-btn ' + ((pool.cacheDisplayMode || "latest") === "latest" ? "active" : "") + '" data-cache-mode="latest">Cache: Lượt cuối (' + Number(cache.latestPct || 0).toFixed(1) + '%)</button>' +
+          '<button type="button" class="pill-btn ' + (pool.cacheDisplayMode === "session" ? "active" : "") + '" data-cache-mode="session">Cache: Cả phiên (' + Number(cache.sessionPct || 0).toFixed(1) + '%)</button>' +
+        "</div>" +
+      "</div>" +
+      '<div class="quota-dual-grid">' +
+        '<div class="quota-ring-card">' +
+          '<div class="quota-ring-meta">' +
+            '<span class="quota-ring-title">Five Hour Limit Remaining</span>' +
+            '<span class="quota-ring-sub">Hồi sau: ' + escapeHtml(w5.countdownText || "--") + " • Delta: " + (w5.weightedTokens || 0).toLocaleString("en-US") + " tok</span>" +
+          "</div>" +
+          '<div class="quota-ring-right"><span class="quota-ring-pct">' + w5.remainingPct + '%</span>' + buildQuotaRingSvg(w5.remainingPct) + "</div>" +
+        "</div>" +
+        '<div class="quota-ring-card">' +
+          '<div class="quota-ring-meta">' +
+            '<span class="quota-ring-title">Weekly Limit Remaining</span>' +
+            '<span class="quota-ring-sub">Hồi sau: ' + escapeHtml(wW.countdownText || "--") + " • Delta: " + (wW.weightedTokens || 0).toLocaleString("en-US") + " tok</span>" +
+          "</div>" +
+          '<div class="quota-ring-right"><span class="quota-ring-pct">' + wW.remainingPct + '%</span>' + buildQuotaRingSvg(wW.remainingPct) + "</div>" +
+        "</div>" +
+      "</div>" +
       '<div class="card-grid">' +
-        '<div class="card"><span class="muted">Pool Token 5h còn lại</span><strong style="font-size:22px">' + w.remainingPct + '%</strong><div class="progress-track"><div class="progress-fill" style="width:' + w.remainingPct + '%"></div></div><small class="muted">' + w.usedTokens.toLocaleString("en-US") + " / " + w.limitTokens.toLocaleString("en-US") + " • Hồi ~" + escapeHtml(w.resetLabel || (w.resetInMinutes + "p")) + "</small></div>" +
-        '<div class="card"><span class="muted">Tốc độ Decode gần đây</span><strong style="font-size:22px">' + escapeHtml(t?.compact?.speedLabel || "— tok/s") + '</strong><small class="muted">' + (t?.decodeSpeed?.validSamples ?? 0) + " mẫu gần nhất" + (t?.avg5hSpeed?.tokPerSec ? (" • TB 5h: " + t.avg5hSpeed.tokPerSec.toFixed(1) + " tok/s") : "") + "</small></div>" +
-        '<div class="card"><span class="muted">Tỉ lệ Cache Hit</span><strong style="font-size:22px">' + (t?.cache?.hitPct ?? 0) + '%</strong><small class="muted">' + (t?.cache?.cacheReadTokens ?? 0).toLocaleString("en-US") + " cached tokens</small></div>" +
-        '<div class="card"><span class="muted">Context (' + escapeHtml(t?.context?.modelLabel || "Model") + ')</span><strong style="font-size:22px">' + (t?.context?.fillPct ?? 0) + '%</strong><small class="muted">' + (t?.context?.usedTokens ?? 0).toLocaleString("en-US") + " / " + (t?.context?.limitTokens ?? 1000000).toLocaleString("en-US") + "</small></div>" +
+        '<div class="card"><span class="muted">Tốc độ Decode thuần</span><strong style="font-size:22px">' + (speed.tokPerSec > 0 ? (speed.tokPerSec + " tok/s") : "— tok/s") + '</strong><small class="muted">' + (speed.sampleCount ?? 0) + " mẫu • TTFT TB: " + (speed.avgTtftSec ?? 0) + "s</small></div>" +
+        '<div class="card"><span class="muted">Cache Hit (' + (cache.displayMode === "session" ? "Cả phiên" : "Lượt cuối") + ')</span><strong style="font-size:22px">' + Number(cache.displayPct ?? 0).toFixed(1) + '%</strong><small class="muted">' + (cache.sessionCachedIn ?? 0).toLocaleString("en-US") + " cached tokens</small></div>" +
+        '<div class="card"><span class="muted">Context (' + escapeHtml(t.modelDisplayName || "Model") + ')</span><strong style="font-size:22px">' + Number(ctx.pct ?? 0).toFixed(1) + '%</strong><small class="muted">' + (ctx.usedTokens ?? 0).toLocaleString("en-US") + " / " + (ctx.maxTokens ?? 1000000).toLocaleString("en-US") + "</small></div>" +
+        '<div class="card"><span class="muted">Think / Reply (Phiên)</span><strong style="font-size:20px">' + (tokens.sessionThinkTokens ?? 0).toLocaleString("en-US") + " / " + (tokens.sessionReplyTokens ?? 0).toLocaleString("en-US") + '</strong><small class="muted">Lượt cuối: ' + (tokens.latestOut ?? 0).toLocaleString("en-US") + " out tok</small></div>" +
       "</div>" +
       '<div class="card">' +
-        '<strong>Phiên đang mở &amp; Lượt gần nhất</strong>' +
-        '<div class="kv-grid">' +
-          '<div class="kv-row"><span class="muted">Conversation ID</span><span class="mono">' + escapeHtml(t?.activeConversationId || "—") + "</span></div>" +
-          '<div class="kv-row"><span class="muted">Input / Cache Read (5h)</span><span class="mono">' + (w.rawInputTokens ?? 0).toLocaleString("en-US") + " / " + (w.rawCacheReadTokens ?? 0).toLocaleString("en-US") + "</span></div>" +
-          '<div class="kv-row"><span class="muted">Output lượt cuối</span><span class="mono">' + (lt ? (lt.outputTokens.toLocaleString("en-US") + " tok" + (lt.elapsedSec ? (" / " + lt.elapsedSec + "s") : "")) : "—") + "</span></div>" +
-          '<div class="kv-row"><span class="muted">Tốc độ lượt cuối</span><span class="mono">' + (lt && lt.tokPerSec ? (lt.tokPerSec + " tok/s") : "—") + "</span></div>" +
+        '<strong>Hiệu chuẩn tay theo Model Settings</strong>' +
+        '<div class="controls-grid" style="margin-top:8px;">' +
+          '<label class="field"><span>5-Hour còn lại (%)</span><input type="number" id="cal5hPct" min="0" max="100" step="0.1" value="' + w5.remainingPct + '" /></label>' +
+          '<label class="field"><span>5-Hour hồi sau (vd: 4 hours, 14 minutes)</span><input type="text" id="cal5hRefresh" placeholder="4 hours, 14 minutes" /></label>' +
+          '<label class="field"><span>Weekly còn lại (%)</span><input type="number" id="calWeeklyPct" min="0" max="100" step="0.1" value="' + wW.remainingPct + '" /></label>' +
+          '<label class="field"><span>Weekly hồi sau (vd: 3 days, 1 hour)</span><input type="text" id="calWeeklyRefresh" placeholder="3 days, 1 hour" /></label>' +
+          '<div style="display:flex;align-items:flex-end;"><button type="button" class="btn" id="applyCalibrateBtn">Áp dụng hiệu chuẩn</button></div>' +
         "</div>" +
       "</div>" +
       '<div class="card">' +
-        '<strong>Mức Pool 5h gợi ý (1-click)</strong>' +
+        '<strong>Phiên đang mở &amp; Mức Pool gợi ý (1-click)</strong>' +
+        '<div class="kv-grid" style="margin-bottom:10px;">' +
+          '<div class="kv-row"><span class="muted">Conversation ID</span><span class="mono">' + escapeHtml(t.activeConvId || "—") + "</span></div>" +
+          '<div class="kv-row"><span class="muted">Model đang dùng</span><span class="mono">' + escapeHtml(t.modelDisplayName || t.rawModelId || "—") + "</span></div>" +
+        "</div>" +
         '<div class="pill-row">' +
         presets.map(function (p) {
           return '<button type="button" class="pill-btn ' + (Number(pool.limit5hTokens) === p.value ? "active" : "") + '" data-pool-preset="' + p.value + '">' + escapeHtml(p.label) + "</button>";
@@ -512,14 +581,38 @@
         '<label class="field"><span>Trọng số Cache Read (0 – 1)</span><input type="number" id="cacheWeightInput" min="0" max="1" step="0.01" value="' + pool.cacheReadWeight + '" /></label>' +
         '<label class="field"><span>Ngưỡng cảnh báo (%)</span><input type="number" id="warnPctInput" min="1" max="90" value="' + pool.warnRemainingPct + '" /></label>' +
         '<label class="field"><span>Phanh mềm PreInvocation Hook</span><select id="softGateSelect"><option value="off" ' + (!pool.softGateEnabled ? "selected" : "") + '>Tắt</option><option value="warn" ' + (pool.softGateEnabled && pool.softGateMode === "warn" ? "selected" : "") + '>Nhắc /compact</option><option value="block" ' + (pool.softGateEnabled && pool.softGateMode === "block" ? "selected" : "") + '>Chặn khi về 0%</option></select></label>' +
+        '<label class="field" style="flex-direction:row;align-items:center;gap:8px;padding-top:18px;"><input type="checkbox" id="showWeeklyInBarInput" ' + (pool.showWeeklyInBar ? "checked" : "") + ' /><span>Hiện W % trên thanh chat</span></label>' +
         '<div style="display:flex;align-items:flex-end;"><button type="button" class="btn" id="savePoolBtn">Lưu cấu hình Pool</button></div>' +
       "</div>";
 
     document.getElementById("refreshTelemetryBtn").onclick = function () { void refresh(); };
-    document.getElementById("reset5hWindowBtn").onclick = async function () {
-      await api("./api/telemetry/reset-window", { method: "POST" });
+    document.getElementById("accountSwitchedBtn").onclick = async function () {
+      await api("./api/quota/account-switched", { method: "POST" });
       await refresh();
     };
+    document.getElementById("applyCalibrateBtn").onclick = async function () {
+      await api("./api/quota/calibrate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          fiveHourPct: Number(document.getElementById("cal5hPct").value),
+          fiveHourRefreshText: document.getElementById("cal5hRefresh").value,
+          weeklyPct: Number(document.getElementById("calWeeklyPct").value),
+          weeklyRefreshText: document.getElementById("calWeeklyRefresh").value
+        })
+      });
+      await refresh();
+    };
+    container.querySelectorAll("[data-cache-mode]").forEach(function (btn) {
+      btn.onclick = async function () {
+        await api("./api/config", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ tokenPool: { cacheDisplayMode: btn.dataset.cacheMode } })
+        });
+        await refresh();
+      };
+    });
     container.querySelectorAll("[data-pool-preset]").forEach(function (btn) {
       btn.onclick = async function () {
         await api("./api/config", {
@@ -542,6 +635,7 @@
             warnRemainingPct: Number(document.getElementById("warnPctInput").value),
             softGateEnabled: gate !== "off",
             softGateMode: gate === "block" ? "block" : "warn",
+            showWeeklyInBar: Boolean(document.getElementById("showWeeklyInBarInput").checked),
             calibratedV2: true
           }
         })
@@ -1528,13 +1622,12 @@
   }
 
   function updateLiveTelemetryChrome() {
-    if (telemetry && telemetry.compact) {
-      var c = telemetry.compact;
+    if (telemetry) {
+      var c = buildCompactLabels(telemetry);
       var mini = document.getElementById("liveTokenMini");
       if (mini) mini.textContent = c.poolLabel + " · " + c.speedLabel + " · " + c.cacheLabel + " · " + c.contextLabel;
       var strip = document.getElementById("previewTokenStrip");
       if (strip) {
-        var ctxPct = telemetry.context?.fillPct ?? 0;
         strip.innerHTML =
           "<span>" + escapeHtml(c.poolLabel) + "</span>" +
           '<span class="agy-token-sep">·</span>' +
@@ -1542,7 +1635,7 @@
           '<span class="agy-token-sep">·</span>' +
           "<span>" + escapeHtml(c.cacheLabel) + "</span>" +
           '<span class="agy-token-sep">·</span>' +
-          '<span class="agy-radial-ctx">' + buildRadialContextSvg(ctxPct) + "<span>" + escapeHtml(c.contextLabel) + "</span></span>";
+          '<span class="agy-radial-ctx">' + buildRadialContextSvg(c.ctxPct) + "<span>" + escapeHtml(c.contextLabel) + "</span></span>";
       }
     }
     var cdpBadge = document.getElementById("cdpBadge");

@@ -8,7 +8,8 @@ import { pathToFileURL } from "node:url";
 import { createStore, sanitizeConfigForClient } from "./store.mjs";
 import { createMediaManager } from "./media_manager.mjs";
 import { listThemes, listSurfaces, listFonts, buildThemeCss } from "./themes.mjs";
-import { collectTelemetry, getDefaultBrainDir } from "./telemetry.mjs";
+import { collectTelemetry, getDefaultConversationsDir } from "./telemetry.mjs";
+import { parseDurationTextToMs, parseModelSettingsQuotaText } from "./quota_parser.mjs";
 import { hashPin, verifyPin, validatePinFormat } from "./pin_auth.mjs";
 import { listLockLayouts, listFxTypes } from "./lock_catalog.mjs";
 import { triggerAudioNotification } from "./audio_notifier.mjs";
@@ -106,7 +107,7 @@ export async function startStudioServer({
   store,
   media,
   cdpBridge = null,
-  brainDir = getDefaultBrainDir(),
+  conversationsDir = getDefaultConversationsDir(),
   skillsDir = getDefaultSkillsDir(),
   reaDir = getDefaultReaDir(),
   pluginsDir = getDefaultPluginsDir(),
@@ -345,7 +346,12 @@ export async function startStudioServer({
       if (req.method === "GET" && pathname === "/api/telemetry/summary") {
         const cfg = store.getConfig();
         const activeConvId = url.searchParams.get("convId") || cdpBridge?.getActiveConversationId?.() || "";
-        const summary = await collectTelemetry({ brainDir, tokenPool: cfg.tokenPool, activeConvId });
+        const summary = await collectTelemetry({
+          conversationsDir,
+          tokenPool: cfg.tokenPool,
+          quotaAnchor: store.getActiveQuotaAnchor?.() || null,
+          activeConvId
+        });
         return sendJson(res, 200, summary);
       }
 
@@ -355,10 +361,94 @@ export async function startStudioServer({
           await store.patchConfig({ tokenPool: { windowResetAtMs: Date.now() } })
         );
         const activeConvId = cdpBridge?.getActiveConversationId?.() || "";
-        const fresh = await collectTelemetry({ brainDir, tokenPool: updated.tokenPool, activeConvId });
+        const fresh = await collectTelemetry({
+          conversationsDir,
+          tokenPool: updated.tokenPool,
+          quotaAnchor: store.getActiveQuotaAnchor?.() || null,
+          activeConvId
+        });
         broadcast("config:updated", updated);
         await cdpBridge?.pushTelemetry?.(fresh);
         return sendJson(res, 200, { ok: true, config: updated, telemetry: fresh });
+      }
+
+      if (req.method === "POST" && pathname === "/api/quota/calibrate") {
+        if (!isAuthorized(req)) return sendJson(res, 401, { error: "Unauthorized" });
+        const body = await readJsonBody(req);
+        const nowMs = Date.now();
+        let syncResult;
+        if (typeof body.rawText === "string" && body.rawText.trim()) {
+          const parsed = parseModelSettingsQuotaText(body.rawText, nowMs);
+          if (!parsed) {
+            return sendJson(res, 400, { error: "Không nhận diện được dữ liệu Quota từ nội dung đã dán." });
+          }
+          syncResult = await store.syncQuotaAnchor({
+            source: "manual",
+            groups: parsed.groups,
+            fiveHour: parsed.primary.fiveHour,
+            weekly: parsed.primary.weekly,
+            syncedAtMs: nowMs
+          });
+        } else {
+          const has5h = body.fiveHourPct !== undefined && body.fiveHourPct !== null && body.fiveHourPct !== "";
+          const hasWeekly = body.weeklyPct !== undefined && body.weeklyPct !== null && body.weeklyPct !== "";
+          if (!has5h && !hasWeekly) {
+            return sendJson(res, 400, { error: "Vui lòng nhập ít nhất % Five Hour hoặc % Weekly." });
+          }
+          const fiveHourMs = parseDurationTextToMs(body.fiveHourRefreshText || "");
+          const weeklyMs = parseDurationTextToMs(body.weeklyRefreshText || "");
+          syncResult = await store.syncQuotaAnchor({
+            source: "manual",
+            fiveHour: has5h
+              ? {
+                  remainingPct: Math.max(0, Math.min(100, Number(body.fiveHourPct))),
+                  refreshInText: String(body.fiveHourRefreshText || "").trim(),
+                  resetAtMs: fiveHourMs > 0 ? nowMs + fiveHourMs : 0
+                }
+              : null,
+            weekly: hasWeekly
+              ? {
+                  remainingPct: Math.max(0, Math.min(100, Number(body.weeklyPct))),
+                  refreshInText: String(body.weeklyRefreshText || "").trim(),
+                  resetAtMs: weeklyMs > 0 ? nowMs + weeklyMs : 0
+                }
+              : null,
+            syncedAtMs: nowMs
+          });
+        }
+
+        const updated = sanitizeConfigForClient(store.getConfig());
+        const activeConvId = cdpBridge?.getActiveConversationId?.() || "";
+        const fresh = await collectTelemetry({
+          conversationsDir,
+          tokenPool: updated.tokenPool,
+          quotaAnchor: syncResult.anchor,
+          activeConvId,
+          nowMs
+        });
+        broadcast("config:updated", updated);
+        broadcast("telemetry:updated", fresh);
+        await cdpBridge?.pushTelemetry?.(fresh);
+        return sendJson(res, 200, { ok: true, ...syncResult, config: updated, telemetry: fresh });
+      }
+
+      if (req.method === "POST" && pathname === "/api/quota/account-switched") {
+        if (!isAuthorized(req)) return sendJson(res, 401, { error: "Unauthorized" });
+        const nowMs = Date.now();
+        const anchor = await store.resetAccountQuota({ nowMs });
+        const updated = sanitizeConfigForClient(store.getConfig());
+        const activeConvId = cdpBridge?.getActiveConversationId?.() || "";
+        const fresh = await collectTelemetry({
+          conversationsDir,
+          tokenPool: updated.tokenPool,
+          quotaAnchor: anchor,
+          activeConvId,
+          nowMs
+        });
+        broadcast("config:updated", updated);
+        broadcast("telemetry:updated", fresh);
+        await cdpBridge?.pushTelemetry?.(fresh);
+        return sendJson(res, 200, { ok: true, anchor, config: updated, telemetry: fresh });
       }
 
       if (req.method === "GET" && pathname === "/api/system/environment") {
@@ -667,11 +757,15 @@ export async function startStudioServer({
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const dataDir = process.env.PLUGIN_DATA || path.resolve(import.meta.dirname, "../../data");
-  const brainDir = getDefaultBrainDir();
+  const conversationsDir = getDefaultConversationsDir();
   const store = await createStore(dataDir);
   const media = await createMediaManager(dataDir);
 
-  let latestTelemetry = await collectTelemetry({ brainDir, tokenPool: store.getConfig().tokenPool }).catch(() => null);
+  let latestTelemetry = await collectTelemetry({
+    conversationsDir,
+    tokenPool: store.getConfig().tokenPool,
+    quotaAnchor: store.getActiveQuotaAnchor()
+  }).catch(() => null);
   let activePort = 0;
 
   const cdpBridge = createCdpBridge({
@@ -695,11 +789,33 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         const cfg = store.getConfig();
         return { valid: verifyPin(String(payload.pin || ""), cfg.lockScreen?.pinHash, cfg.lockScreen?.pinSalt) };
       }
+      if (payload?.action === "syncQuotaDom") {
+        const nowMs = Date.now();
+        const parsed = parseModelSettingsQuotaText(String(payload.rawText || ""), nowMs);
+        if (!parsed) return { ok: false, reason: "no_quota_found" };
+        const res = await store.syncQuotaAnchor({
+          source: "dom-sync",
+          groups: parsed.groups,
+          fiveHour: parsed.primary.fiveHour,
+          weekly: parsed.primary.weekly,
+          syncedAtMs: nowMs
+        });
+        const activeConvId = cdpBridge.getActiveConversationId?.() || "";
+        latestTelemetry = await collectTelemetry({
+          conversationsDir,
+          tokenPool: store.getConfig().tokenPool,
+          quotaAnchor: res.anchor,
+          activeConvId,
+          nowMs
+        });
+        await cdpBridge.pushTelemetry(latestTelemetry);
+        return { ok: true, accountSwitched: res.accountSwitched, switchReason: res.switchReason };
+      }
       return { ok: true };
     }
   });
 
-  const srv = await startStudioServer({ store, media, brainDir, cdpBridge });
+  const srv = await startStudioServer({ store, media, conversationsDir, cdpBridge });
   activePort = srv.port;
   cdpBridge.startPolling(2500);
 
@@ -708,11 +824,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     try {
       const activeConvId = (await cdpBridge.refreshActiveConversationId?.()) || cdpBridge.getActiveConversationId?.() || "";
       latestTelemetry = await collectTelemetry({
-        brainDir,
+        conversationsDir,
         tokenPool: store.getConfig().tokenPool,
+        quotaAnchor: store.getActiveQuotaAnchor(),
         activeConvId
       });
-      const sig = JSON.stringify(latestTelemetry.compact) + ":" + latestTelemetry.window5h.usedTokens + ":" + (latestTelemetry.activeConversationId || "");
+      const sig = `${latestTelemetry.window5h.remainingPct}:${latestTelemetry.windowWeekly.remainingPct}:${latestTelemetry.speed.tokPerSec}:${latestTelemetry.cache.displayPct}:${latestTelemetry.context.pct}:${latestTelemetry.activeConvId || ""}`;
       if (cdpBridge.isConnected() && sig !== lastTelemetrySig) {
         lastTelemetrySig = sig;
         await cdpBridge.pushTelemetry(latestTelemetry);

@@ -9,10 +9,10 @@ import { startStudioServer, isAllowedOrigin } from "../sidecars/studio_hub/serve
 
 test("server enforces Bearer token, Origin guard, Range 206, and telemetry API", async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "acs-srv-"));
-  const brainDir = await fs.mkdtemp(path.join(os.tmpdir(), "acs-srv-brain-"));
+  const conversationsDir = await fs.mkdtemp(path.join(os.tmpdir(), "acs-srv-db-"));
   const store = await createStore(dir);
   const media = await createMediaManager(dir);
-  const srv = await startStudioServer({ store, media, brainDir, openFolderDryRun: true, port: 0, host: "127.0.0.1" });
+  const srv = await startStudioServer({ store, media, conversationsDir, openFolderDryRun: true, port: 0, host: "127.0.0.1" });
 
   try {
     const base = `http://127.0.0.1:${srv.port}`;
@@ -58,8 +58,29 @@ test("server enforces Bearer token, Origin guard, Range 206, and telemetry API",
     const telRes = await fetch(`${base}/api/telemetry/summary`);
     assert.equal(telRes.status, 200);
     const tel = await telRes.json();
-    assert.equal(tel.compact.poolLabel, "5h 100%");
-    assert.equal(tel.compact.speedLabel, "— tok/s");
+    assert.equal(tel.window5h.remainingPct, 100);
+    assert.equal(tel.speed.tokPerSec, 0);
+
+    // Quota manual calibration & account-switched reset endpoints
+    const calRes = await fetch(`${base}/api/quota/calibrate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${srv.sessionToken}` },
+      body: JSON.stringify({ fiveHourPct: 45, fiveHourRefreshText: "4 hours, 14 minutes", weeklyPct: 77, weeklyRefreshText: "3 days, 1 hour" })
+    });
+    assert.equal(calRes.status, 200);
+    const calBody = await calRes.json();
+    assert.equal(calBody.telemetry.window5h.remainingPct, 45);
+    assert.equal(calBody.telemetry.windowWeekly.remainingPct, 77);
+    assert.equal(calBody.telemetry.window5h.source, "manual");
+
+    const swAccRes = await fetch(`${base}/api/quota/account-switched`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${srv.sessionToken}` }
+    });
+    assert.equal(swAccRes.status, 200);
+    const swAccBody = await swAccRes.json();
+    assert.equal(swAccBody.telemetry.window5h.remainingPct, 100);
+    assert.equal(swAccBody.telemetry.window5h.source, "account-reset");
 
     // Upload & Range 206 test
     const saved = await media.saveUpload("clip.mp4", Buffer.from("0123456789ABCDEF"));
@@ -227,6 +248,6 @@ test("server enforces Bearer token, Origin guard, Range 206, and telemetry API",
   } finally {
     await srv.close();
     await fs.rm(dir, { recursive: true, force: true });
-    await fs.rm(brainDir, { recursive: true, force: true });
+    await fs.rm(conversationsDir, { recursive: true, force: true });
   }
 });

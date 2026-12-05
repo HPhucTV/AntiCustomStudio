@@ -1,350 +1,480 @@
-import fs from "node:fs/promises";
+import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { formatCountdown, modelTierMultiplier } from "./quota_parser.mjs";
 
 const FIVE_HOURS_MS = 5 * 60 * 60 * 1000;
-const DAY_MS = 24 * 60 * 60 * 1000;
+const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
+const MIN_DECODE_STREAMING_SEC = 0.35;
 
-export function getDefaultBrainDir() {
-  return path.join(os.homedir(), ".gemini", "antigravity", "brain");
+export function getDefaultConversationsDir() {
+  return path.join(os.homedir(), ".gemini", "antigravity", "conversations");
 }
 
-export function inferContextLimit(model, override = 0) {
-  if (Number(override) > 0) return Number(override);
-  const name = String(model || "").toLowerCase();
-  if (name.includes("gemini")) return 1000000;
-  return 200000;
-}
-
-export function formatModelLabel(model) {
-  const raw = String(model || "").trim();
-  if (!raw) return "Unknown Model";
-  return raw
-    .split("-")
-    .map((part) => (part ? part[0].toUpperCase() + part.slice(1) : ""))
-    .join(" ");
-}
-
-function parseTimestampMs(ts) {
-  const ms = Date.parse(ts);
-  return Number.isFinite(ms) ? ms : null;
-}
-
-function formatResetDuration(minutes) {
-  const mins = Math.max(0, Math.round(Number(minutes) || 0));
-  const h = Math.floor(mins / 60);
-  const m = mins % 60;
-  if (h > 0 && m > 0) return `${h}h ${m}p`;
-  if (h > 0) return `${h}h`;
-  return `${m}p`;
-}
-
-export function parseTranscriptText(rawText, convId = "unknown") {
-  const lines = String(rawText || "").split(/\r?\n/);
-  const events = [];
-
-  for (const line of lines) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
-    let obj;
-    try {
-      obj = JSON.parse(trimmed);
-    } catch {
-      continue;
+function readVarint(buf, pos) {
+  let val = 0n;
+  let shift = 0n;
+  let offset = pos;
+  while (offset < buf.length) {
+    const b = buf[offset];
+    offset += 1;
+    val |= BigInt(b & 0x7f) << shift;
+    if ((b & 0x80) === 0) {
+      return [val, offset];
     }
-    const createdMs = parseTimestampMs(obj.created_at);
-    const inputTokens = Math.max(0, Number(obj.input_tokens) || 0);
-    const cacheReadTokens = Math.max(0, Number(obj.cache_read_tokens) || 0);
-    const outputTokens = Math.max(0, Number(obj.output_tokens) || 0);
-    events.push({
-      convId,
-      stepIndex: Number(obj.step_index) || 0,
-      source: String(obj.source || ""),
-      type: String(obj.type || ""),
-      status: String(obj.status || ""),
-      createdMs,
-      model: String(obj.model || ""),
-      inputTokens,
-      cacheReadTokens,
-      outputTokens
-    });
+    shift += 7n;
+    if (shift > 63n) break;
+  }
+  return [val, offset];
+}
+
+export function parsePbMap(buf) {
+  const fields = new Map();
+  if (!Buffer.isBuffer(buf) || buf.length === 0) return fields;
+  let pos = 0;
+  while (pos < buf.length) {
+    const [tag, afterTag] = readVarint(buf, pos);
+    pos = afterTag;
+    const fieldNum = Number(tag >> 3n);
+    const wireType = Number(tag & 7n);
+    if (fieldNum <= 0) break;
+
+    let value;
+    if (wireType === 0) {
+      const [v, nextPos] = readVarint(buf, pos);
+      value = v;
+      pos = nextPos;
+    } else if (wireType === 1) {
+      if (pos + 8 > buf.length) break;
+      value = buf.subarray(pos, pos + 8);
+      pos += 8;
+    } else if (wireType === 2) {
+      const [lenBig, afterLen] = readVarint(buf, pos);
+      const len = Number(lenBig);
+      pos = afterLen;
+      if (!Number.isFinite(len) || len < 0 || pos + len > buf.length) break;
+      value = buf.subarray(pos, pos + len);
+      pos += len;
+    } else if (wireType === 5) {
+      if (pos + 4 > buf.length) break;
+      value = buf.subarray(pos, pos + 4);
+      pos += 4;
+    } else {
+      break;
+    }
+
+    if (!fields.has(fieldNum)) fields.set(fieldNum, []);
+    fields.get(fieldNum).push(value);
+  }
+  return fields;
+}
+
+function decodePackedVarints(buf) {
+  const out = [];
+  if (!Buffer.isBuffer(buf)) return out;
+  let pos = 0;
+  while (pos < buf.length) {
+    const [v, nextPos] = readVarint(buf, pos);
+    out.push(Number(v));
+    if (nextPos <= pos) break;
+    pos = nextPos;
+  }
+  return out;
+}
+
+function decodeDurationSec(buf) {
+  if (!Buffer.isBuffer(buf)) return 0;
+  const m = parsePbMap(buf);
+  const sec = Number(m.get(1)?.[0] || 0n);
+  const nanos = Number(m.get(2)?.[0] || 0n);
+  if (!Number.isFinite(sec) || !Number.isFinite(nanos)) return 0;
+  return Math.max(0, sec + nanos / 1e9);
+}
+
+function decodeStepTimestampMs(metadataBuf) {
+  if (!Buffer.isBuffer(metadataBuf)) return 0;
+  const m = parsePbMap(metadataBuf);
+  const tsBuf = m.get(1)?.[0];
+  if (!Buffer.isBuffer(tsBuf)) return 0;
+  const tsMap = parsePbMap(tsBuf);
+  const sec = Number(tsMap.get(1)?.[0] || 0n);
+  const nanos = Number(tsMap.get(2)?.[0] || 0n);
+  if (!Number.isFinite(sec) || sec <= 0) return 0;
+  return sec * 1000 + Math.floor((Number.isFinite(nanos) ? nanos : 0) / 1e6);
+}
+
+export function decodeGenMetadataBlob(buf, idx = 0) {
+  if (!Buffer.isBuffer(buf) || buf.length === 0) return null;
+  const top = parsePbMap(buf);
+  const stepIndices = [];
+  for (const item of top.get(2) || []) {
+    if (Buffer.isBuffer(item)) {
+      stepIndices.push(...decodePackedVarints(item));
+    } else if (typeof item === "bigint") {
+      stepIndices.push(Number(item));
+    }
   }
 
-  const modelTurns = [];
-  for (let i = 0; i < events.length; i++) {
-    const ev = events[i];
-    const totalTokens = ev.inputTokens + ev.cacheReadTokens + ev.outputTokens;
-    if (ev.source !== "MODEL" || ev.status !== "DONE" || totalTokens <= 0) {
-      continue;
+  const m1Buf = top.get(1)?.[0];
+  if (!Buffer.isBuffer(m1Buf)) return null;
+  const m1 = parsePbMap(m1Buf);
+
+  const usageBuf = m1.get(4)?.[0];
+  const usage = Buffer.isBuffer(usageBuf) ? parsePbMap(usageBuf) : new Map();
+
+  const uncachedIn = Number(usage.get(2)?.[0] || 0n);
+  const totalOut = Number(usage.get(3)?.[0] || 0n);
+  const cachedIn = Number(usage.get(5)?.[0] || 0n);
+  const thinkTokens = Number(usage.get(9)?.[0] || 0n);
+  const replyTokens = Number(usage.get(10)?.[0] || 0n);
+
+  let maxContextTokens = 0;
+  const m9Buf = m1.get(9)?.[0];
+  if (Buffer.isBuffer(m9Buf)) {
+    const m9 = parsePbMap(m9Buf);
+    const m10Buf = m9.get(10)?.[0];
+    if (Buffer.isBuffer(m10Buf)) {
+      const m10 = parsePbMap(m10Buf);
+      maxContextTokens = Number(m10.get(4)?.[0] || 0n);
+    }
+  }
+
+  const ttftSec = decodeDurationSec(m1.get(11)?.[0]);
+  const streamingSec = decodeDurationSec(m1.get(12)?.[0]);
+  const rawModelId = Buffer.isBuffer(m1.get(19)?.[0]) ? m1.get(19)[0].toString("utf8") : "";
+  const modelDisplayName = Buffer.isBuffer(m1.get(21)?.[0]) ? m1.get(21)[0].toString("utf8") : "";
+
+  return {
+    idx,
+    stepIndices,
+    uncachedIn,
+    cachedIn,
+    totalOut,
+    thinkTokens,
+    replyTokens,
+    maxContextTokens,
+    ttftSec,
+    streamingSec,
+    rawModelId,
+    modelDisplayName
+  };
+}
+
+export function readConversationDb(dbPath, fallbackMtimeMs = 0) {
+  let db = null;
+  try {
+    db = new DatabaseSync(dbPath, { readOnly: true });
+    db.exec("PRAGMA busy_timeout = 1000;");
+
+    const stepTsMap = new Map();
+    const stepRows = db.prepare("SELECT idx, metadata FROM steps ORDER BY idx ASC").all();
+    for (const row of stepRows) {
+      const metaBuf = Buffer.isBuffer(row.metadata) ? row.metadata : Buffer.from(row.metadata || []);
+      const tsMs = decodeStepTimestampMs(metaBuf);
+      if (tsMs > 0) {
+        stepTsMap.set(Number(row.idx), tsMs);
+      }
     }
 
-    let elapsedSec = null;
-    if (ev.createdMs !== null) {
-      let nextEv = null;
-      for (let j = i + 1; j < events.length; j++) {
-        if (events[j].createdMs !== null) {
-          nextEv = events[j];
+    const genRows = db.prepare("SELECT idx, data FROM gen_metadata ORDER BY idx ASC").all();
+    const turns = [];
+    for (const row of genRows) {
+      const dataBuf = Buffer.isBuffer(row.data) ? row.data : Buffer.from(row.data || []);
+      const parsed = decodeGenMetadataBlob(dataBuf, Number(row.idx));
+      if (!parsed) continue;
+
+      let timestampMs = 0;
+      for (const sIdx of parsed.stepIndices) {
+        if (stepTsMap.has(sIdx)) {
+          timestampMs = stepTsMap.get(sIdx);
           break;
         }
       }
-      if (nextEv && nextEv.source === "MODEL") {
-        const nextSec = (nextEv.createdMs - ev.createdMs) / 1000;
-        if (nextSec >= 0.35 && nextSec <= 180) {
-          elapsedSec = nextSec;
-        }
+      if (!timestampMs && stepTsMap.has(parsed.idx)) {
+        timestampMs = stepTsMap.get(parsed.idx);
       }
-      if (elapsedSec === null) {
-        let prevEv = null;
-        for (let j = i - 1; j >= 0; j--) {
-          if (events[j].createdMs !== null) {
-            prevEv = events[j];
-            break;
-          }
-        }
-        if (prevEv) {
-          const prevSec = (ev.createdMs - prevEv.createdMs) / 1000;
-          if (prevSec > 0) {
-            elapsedSec = prevSec;
-          }
-        }
+      if (!timestampMs) {
+        timestampMs = fallbackMtimeMs;
       }
+
+      turns.push({
+        ...parsed,
+        timestampMs
+      });
     }
 
-    modelTurns.push({
-      convId: ev.convId,
-      stepIndex: ev.stepIndex,
-      createdMs: ev.createdMs,
-      model: ev.model,
-      inputTokens: ev.inputTokens,
-      cacheReadTokens: ev.cacheReadTokens,
-      outputTokens: ev.outputTokens,
-      elapsedSec
-    });
+    return turns;
+  } catch {
+    return [];
+  } finally {
+    if (db) {
+      try {
+        db.close();
+      } catch {}
+    }
   }
-
-  return modelTurns;
 }
 
-export function computeDecodeSpeed(turns) {
-  let weightedOutput = 0;
-  let totalSec = 0;
-  let validSamples = 0;
+function listConversationDbFiles(conversationsDir) {
+  if (!conversationsDir || !fs.existsSync(conversationsDir)) return [];
+  const entries = fs.readdirSync(conversationsDir, { withFileTypes: true });
+  const files = [];
+  for (const entry of entries) {
+    if (!entry.isFile() || !entry.name.endsWith(".db")) continue;
+    const convId = entry.name.slice(0, -3);
+    const fullPath = path.join(conversationsDir, entry.name);
+    let mtimeMs = 0;
+    try {
+      mtimeMs = fs.statSync(fullPath).mtimeMs;
+    } catch {}
+    files.push({ convId, fullPath, mtimeMs });
+  }
+  files.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  return files;
+}
 
-  for (const t of turns) {
-    if (t.elapsedSec === null) continue;
-    if (t.outputTokens < 50) continue;
-    if (t.elapsedSec < 0.35 || t.elapsedSec > 180) continue;
-    const speed = t.outputTokens / t.elapsedSec;
-    if (speed > 800 || !Number.isFinite(speed)) continue;
+function computeTurnWeight(turn, cacheReadWeight) {
+  const tier = modelTierMultiplier(turn.modelDisplayName, turn.rawModelId);
+  const raw = (turn.uncachedIn || 0) + (turn.totalOut || 0) + (turn.cachedIn || 0) * cacheReadWeight;
+  return raw * tier;
+}
 
-    weightedOutput += t.outputTokens;
-    totalSec += t.elapsedSec;
-    validSamples += 1;
+function computeAnchoredWindow({
+  anchorEntry,
+  syncedAtMs,
+  source,
+  turns,
+  limitTokens,
+  cacheReadWeight,
+  fallbackWindowMs,
+  fallbackResetAtMs,
+  nowMs
+}) {
+  if (anchorEntry && Number.isFinite(Number(anchorEntry.remainingPct))) {
+    const anchorResetAt = Number(anchorEntry.resetAtMs || 0);
+    if (anchorResetAt > 0 && nowMs >= anchorResetAt) {
+      const postResetTurns = turns.filter((t) => t.timestampMs > anchorResetAt && t.timestampMs <= nowMs);
+      let weightedAfterReset = 0;
+      for (const t of postResetTurns) {
+        weightedAfterReset += computeTurnWeight(t, cacheReadWeight);
+      }
+      const deltaPct = limitTokens > 0 ? (weightedAfterReset / limitTokens) * 100 : 0;
+      const remainingPct = Math.max(0, Math.min(100, Math.round((100 - deltaPct) * 10) / 10));
+      return {
+        remainingPct,
+        usedPct: Math.round((100 - remainingPct) * 10) / 10,
+        resetAtMs: postResetTurns.length > 0 ? postResetTurns[0].timestampMs + fallbackWindowMs : 0,
+        countdownText: postResetTurns.length > 0 ? formatCountdown(postResetTurns[0].timestampMs + fallbackWindowMs, nowMs) : "Đã reset",
+        source: "auto-reset",
+        weightedTokens: Math.round(weightedAfterReset),
+        limitTokens,
+        syncedAtMs: anchorResetAt,
+        autoRecovered: true
+      };
+    }
+
+    const sinceMs = Number(syncedAtMs || 0);
+    let weightedDelta = 0;
+    for (const t of turns) {
+      if (t.timestampMs > sinceMs && t.timestampMs <= nowMs) {
+        weightedDelta += computeTurnWeight(t, cacheReadWeight);
+      }
+    }
+    const deltaPct = limitTokens > 0 ? (weightedDelta / limitTokens) * 100 : 0;
+    const remainingPct = Math.max(0, Math.min(100, Math.round((anchorEntry.remainingPct - deltaPct) * 10) / 10));
+    return {
+      remainingPct,
+      usedPct: Math.round((100 - remainingPct) * 10) / 10,
+      resetAtMs: anchorResetAt,
+      countdownText: anchorResetAt > 0 ? formatCountdown(anchorResetAt, nowMs) : "--",
+      source: source || "dom-sync",
+      weightedTokens: Math.round(weightedDelta),
+      limitTokens,
+      syncedAtMs: sinceMs,
+      autoRecovered: false
+    };
   }
 
+  const windowStart = Math.max(nowMs - fallbackWindowMs, Number(fallbackResetAtMs || 0));
+  const inWindow = turns.filter((t) => t.timestampMs >= windowStart && t.timestampMs <= nowMs);
+  let weightedSum = 0;
+  for (const t of inWindow) {
+    weightedSum += computeTurnWeight(t, cacheReadWeight);
+  }
+  const remainingPct = limitTokens > 0
+    ? Math.max(0, Math.min(100, Math.round((1 - weightedSum / limitTokens) * 1000) / 10))
+    : 100;
+  const resetAtMs = inWindow.length > 0 ? inWindow[0].timestampMs + fallbackWindowMs : 0;
   return {
-    tokPerSec: validSamples > 0 && totalSec > 0 ? Number((weightedOutput / totalSec).toFixed(1)) : null,
-    validSamples
+    remainingPct,
+    usedPct: Math.round((100 - remainingPct) * 10) / 10,
+    resetAtMs,
+    countdownText: resetAtMs > 0 ? formatCountdown(resetAtMs, nowMs) : "--",
+    source: "sqlite-estimate",
+    weightedTokens: Math.round(weightedSum),
+    limitTokens,
+    syncedAtMs: 0,
+    autoRecovered: false
   };
-}
-
-function takeRecentValidSpeedTurns(turns, limit) {
-  const valid = [];
-  for (let i = turns.length - 1; i >= 0 && valid.length < limit; i--) {
-    const t = turns[i];
-    if (t.elapsedSec === null || t.outputTokens < 50 || t.elapsedSec < 0.35 || t.elapsedSec > 180) continue;
-    const speed = t.outputTokens / t.elapsedSec;
-    if (speed > 800 || !Number.isFinite(speed)) continue;
-    valid.push(t);
-  }
-  return valid;
 }
 
 export async function collectTelemetry({
-  brainDir = getDefaultBrainDir(),
+  conversationsDir = getDefaultConversationsDir(),
   tokenPool = {},
-  activeConvId: requestedConvId = "",
-  nowMs = Date.now(),
-  maxFiles = 40
+  quotaAnchor = null,
+  activeConvId = "",
+  nowMs = Date.now()
 } = {}) {
-  const limit5hTokens = Math.max(10000, Number(tokenPool.limit5hTokens ?? 50000000));
-  const cacheReadWeight = Math.min(1, Math.max(0, Number(tokenPool.cacheReadWeight ?? 0.05)));
-  const contextWindowOverride = Math.max(0, Number(tokenPool.contextWindowOverride ?? 0));
-  const warnRemainingPct = Math.min(99, Math.max(1, Number(tokenPool.warnRemainingPct ?? 20)));
-  const windowResetAtMs = Math.max(0, Number(tokenPool.windowResetAtMs ?? 0));
+  const limit5hTokens = Number(tokenPool.limit5hTokens || 50_000_000);
+  const limitWeeklyTokens = Number(tokenPool.limitWeeklyTokens || limit5hTokens * 5);
+  const cacheReadWeight = Number.isFinite(Number(tokenPool.cacheReadWeight))
+    ? Number(tokenPool.cacheReadWeight)
+    : 0.05;
+  const contextWindowOverride = Number(tokenPool.contextWindowOverride || 0);
+  const cacheDisplayMode = tokenPool.cacheDisplayMode === "session" ? "session" : "latest";
+  const showWeeklyInBar = tokenPool.showWeeklyInBar === true;
 
-  let entries = [];
-  try {
-    const dirs = await fs.readdir(brainDir, { withFileTypes: true });
-    for (const d of dirs) {
-      if (!d.isDirectory()) continue;
-      const tPath = path.join(brainDir, d.name, ".system_generated", "logs", "transcript.jsonl");
-      try {
-        const st = await fs.stat(tPath);
-        if (nowMs - st.mtimeMs <= DAY_MS) {
-          entries.push({ convId: d.name, path: tPath, mtimeMs: st.mtimeMs });
-        }
-      } catch {
-        // Skip conversations without transcript.jsonl
-      }
-    }
-  } catch {
-    entries = [];
-  }
+  const dbFiles = listConversationDbFiles(conversationsDir);
+  const allTurns = [];
+  const convTurnsMap = new Map();
 
-  entries.sort((a, b) => b.mtimeMs - a.mtimeMs);
-  entries = entries.slice(0, maxFiles);
-
-  const requestedIdx = requestedConvId ? entries.findIndex((e) => e.convId === requestedConvId) : -1;
-  const activeIdx = requestedIdx >= 0 ? requestedIdx : 0;
-  const activeConvId = entries[activeIdx]?.convId || null;
-  let activeConvTurns = [];
-  const allTurns5h = [];
-
-  const windowStartMs = Math.max(nowMs - FIVE_HOURS_MS, windowResetAtMs);
-
-  for (let i = 0; i < entries.length; i++) {
-    const entry = entries[i];
-    try {
-      const raw = await fs.readFile(entry.path, "utf8");
-      const turns = parseTranscriptText(raw, entry.convId);
-      if (i === activeIdx) activeConvTurns = turns;
+  for (const file of dbFiles) {
+    const turns = readConversationDb(file.fullPath, file.mtimeMs);
+    if (turns.length > 0) {
+      convTurnsMap.set(file.convId, turns);
       for (const t of turns) {
-        if (t.createdMs !== null && t.createdMs >= windowStartMs && t.createdMs <= nowMs + 60000) {
-          allTurns5h.push(t);
-        }
-      }
-    } catch {
-      // Ignore unreadable transcript
-    }
-  }
-
-  let rawInputTokens = 0;
-  let rawCacheReadTokens = 0;
-  let rawOutputTokens = 0;
-  let weightedUsedTokens = 0;
-  let oldestTurnMs = null;
-
-  for (const t of allTurns5h) {
-    rawInputTokens += t.inputTokens;
-    rawCacheReadTokens += t.cacheReadTokens;
-    rawOutputTokens += t.outputTokens;
-    weightedUsedTokens += t.inputTokens + Math.round(t.cacheReadTokens * cacheReadWeight) + t.outputTokens;
-    if (t.createdMs !== null && (oldestTurnMs === null || t.createdMs < oldestTurnMs)) {
-      oldestTurnMs = t.createdMs;
-    }
-  }
-
-  const usedRatio = weightedUsedTokens / limit5hTokens;
-  const remainingPct = Number(Math.max(0, Math.min(100, (1 - usedRatio) * 100)).toFixed(1));
-  const resetInMinutes = oldestTurnMs !== null
-    ? Math.max(0, Math.ceil((oldestTurnMs + FIVE_HOURS_MS - nowMs) / 60000))
-    : 300;
-  const elapsedWindowHours = oldestTurnMs !== null
-    ? Math.max(0.1, (nowMs - oldestTurnMs) / 3600000)
-    : 1;
-  const emaTokensPerHour = Math.round(weightedUsedTokens / elapsedWindowHours);
-
-  const status = remainingPct <= 5 ? "critical" : remainingPct <= warnRemainingPct ? "warning" : "healthy";
-
-  const cacheSourceTurns = activeConvTurns.length > 0 ? activeConvTurns : allTurns5h;
-  let convInput = 0;
-  let convCache = 0;
-  for (const t of cacheSourceTurns) {
-    convInput += t.inputTokens;
-    convCache += t.cacheReadTokens;
-  }
-  const cacheDenominator = convInput + convCache;
-  const cacheHitPct = cacheDenominator > 0 ? Number(((convCache / cacheDenominator) * 100).toFixed(1)) : 0;
-
-  const findLatestValidTurn = (list) => {
-    for (let j = list.length - 1; j >= 0; j--) {
-      const item = list[j];
-      if ((item.inputTokens + item.cacheReadTokens + item.outputTokens) > 0 && item.model) {
-        return item;
+        allTurns.push({ ...t, convId: file.convId });
       }
     }
-    return list[list.length - 1] || null;
-  };
-  const latestTurn = findLatestValidTurn(activeConvTurns) || findLatestValidTurn(allTurns5h);
+  }
+
+  allTurns.sort((a, b) => a.timestampMs - b.timestampMs || a.idx - b.idx);
+
+  let targetConvId = activeConvId && convTurnsMap.has(activeConvId) ? activeConvId : "";
+  if (!targetConvId && dbFiles.length > 0) {
+    const withTurns = dbFiles.find((f) => convTurnsMap.has(f.convId));
+    targetConvId = withTurns ? withTurns.convId : dbFiles[0].convId;
+  }
+
+  const activeTurns = targetConvId ? convTurnsMap.get(targetConvId) || [] : [];
+  const latestTurn = activeTurns.length > 0 ? activeTurns[activeTurns.length - 1] : null;
+
+  // Pure decode speed (excluding TTFT, filtering bursts < 0.35s)
+  const validSpeedTurns = activeTurns.filter((t) => t.streamingSec >= MIN_DECODE_STREAMING_SEC && t.totalOut > 0);
+  const recentSpeedTurns = validSpeedTurns.slice(-5);
+  let tokPerSec = 0;
+  if (recentSpeedTurns.length > 0) {
+    const sumOut = recentSpeedTurns.reduce((s, t) => s + t.totalOut, 0);
+    const sumSec = recentSpeedTurns.reduce((s, t) => s + t.streamingSec, 0);
+    tokPerSec = sumSec > 0 ? Math.round((sumOut / sumSec) * 10) / 10 : 0;
+  }
+  const lastValidSpeedTurn = validSpeedTurns.length > 0 ? validSpeedTurns[validSpeedTurns.length - 1] : null;
+  const lastTokPerSec = lastValidSpeedTurn
+    ? Math.round((lastValidSpeedTurn.totalOut / lastValidSpeedTurn.streamingSec) * 10) / 10
+    : 0;
+
+  // TTFT average (last 5 turns with ttftSec > 0)
+  const ttftTurns = activeTurns.filter((t) => t.ttftSec > 0).slice(-5);
+  const avgTtftSec = ttftTurns.length > 0
+    ? Math.round((ttftTurns.reduce((s, t) => s + t.ttftSec, 0) / ttftTurns.length) * 100) / 100
+    : 0;
+
+  // Cache hit rate: latest turn vs entire session
+  let latestCachePct = 0;
+  for (let i = activeTurns.length - 1; i >= 0; i -= 1) {
+    const t = activeTurns[i];
+    const totalIn = t.uncachedIn + t.cachedIn;
+    if (totalIn > 0) {
+      latestCachePct = Math.round((t.cachedIn / totalIn) * 1000) / 10;
+      break;
+    }
+  }
+  const sessionUncachedIn = activeTurns.reduce((s, t) => s + t.uncachedIn, 0);
+  const sessionCachedIn = activeTurns.reduce((s, t) => s + t.cachedIn, 0);
+  const sessionTotalIn = sessionUncachedIn + sessionCachedIn;
+  const sessionCachePct = sessionTotalIn > 0
+    ? Math.round((sessionCachedIn / sessionTotalIn) * 1000) / 10
+    : 0;
+  const displayCachePct = cacheDisplayMode === "session" ? sessionCachePct : latestCachePct;
+
+  // Think vs Reply tokens
+  const sessionThinkTokens = activeTurns.reduce((s, t) => s + t.thinkTokens, 0);
+  const sessionReplyTokens = activeTurns.reduce((s, t) => s + t.replyTokens, 0);
+  const sessionTotalOut = activeTurns.reduce((s, t) => s + t.totalOut, 0);
+
+  // Context window occupancy
   const contextUsedTokens = latestTurn
-    ? latestTurn.inputTokens + latestTurn.cacheReadTokens + latestTurn.outputTokens
+    ? latestTurn.uncachedIn + latestTurn.cachedIn + latestTurn.totalOut
     : 0;
-  const contextLimitTokens = inferContextLimit(latestTurn?.model, contextWindowOverride);
-  const contextFillPct = contextLimitTokens > 0
-    ? Number(Math.min(100, (contextUsedTokens / contextLimitTokens) * 100).toFixed(1))
+  const detectedMaxContext = latestTurn?.maxContextTokens || 1_000_000;
+  const maxContextTokens = contextWindowOverride > 0 ? contextWindowOverride : detectedMaxContext;
+  const contextPct = maxContextTokens > 0
+    ? Math.min(100, Math.round((contextUsedTokens / maxContextTokens) * 1000) / 10)
     : 0;
 
-  const activeRecentTurns = takeRecentValidSpeedTurns(activeConvTurns, 8);
-  const fallbackRecentTurns = takeRecentValidSpeedTurns(allTurns5h, 12);
-  const decodeSpeed = computeDecodeSpeed(activeRecentTurns.length > 0 ? activeRecentTurns : fallbackRecentTurns);
-  const avg5hSpeed = computeDecodeSpeed(allTurns5h);
+  // 5h & Weekly quota windows with quotaAnchor support
+  const window5h = computeAnchoredWindow({
+    anchorEntry: quotaAnchor?.fiveHour || null,
+    syncedAtMs: quotaAnchor?.syncedAtMs || 0,
+    source: quotaAnchor?.source || "sqlite-estimate",
+    turns: allTurns,
+    limitTokens: limit5hTokens,
+    cacheReadWeight,
+    fallbackWindowMs: FIVE_HOURS_MS,
+    fallbackResetAtMs: tokenPool.windowResetAtMs || 0,
+    nowMs
+  });
 
-  const lastTurnSpeed = latestTurn && latestTurn.elapsedSec && latestTurn.elapsedSec >= 0.35 && latestTurn.outputTokens >= 10
-    ? Number((latestTurn.outputTokens / latestTurn.elapsedSec).toFixed(1))
-    : null;
-  const lastTurn = latestTurn
-    ? {
-        inputTokens: latestTurn.inputTokens,
-        cacheReadTokens: latestTurn.cacheReadTokens,
-        outputTokens: latestTurn.outputTokens,
-        elapsedSec: latestTurn.elapsedSec !== null ? Number(latestTurn.elapsedSec.toFixed(2)) : null,
-        tokPerSec: lastTurnSpeed,
-        model: latestTurn.model || ""
-      }
-    : null;
+  const windowWeekly = computeAnchoredWindow({
+    anchorEntry: quotaAnchor?.weekly || null,
+    syncedAtMs: quotaAnchor?.syncedAtMs || 0,
+    source: quotaAnchor?.source || "sqlite-estimate",
+    turns: allTurns,
+    limitTokens: limitWeeklyTokens,
+    cacheReadWeight,
+    fallbackWindowMs: SEVEN_DAYS_MS,
+    fallbackResetAtMs: 0,
+    nowMs
+  });
 
-  const summary = {
-    window5h: {
-      limitTokens: limit5hTokens,
-      usedTokens: weightedUsedTokens,
-      rawInputTokens,
-      rawCacheReadTokens,
-      rawOutputTokens,
-      turnCount: allTurns5h.length,
-      remainingPct,
-      resetInMinutes,
-      resetLabel: formatResetDuration(resetInMinutes),
-      windowResetAtMs,
-      emaTokensPerHour,
-      status
+  return {
+    collectedAtMs: nowMs,
+    activeConvId: targetConvId,
+    conversationCount: dbFiles.length,
+    modelDisplayName: latestTurn?.modelDisplayName || "",
+    rawModelId: latestTurn?.rawModelId || "",
+    speed: {
+      tokPerSec,
+      lastTokPerSec,
+      avgTtftSec,
+      sampleCount: recentSpeedTurns.length
     },
-    decodeSpeed,
-    avg5hSpeed,
-    lastTurn,
     cache: {
-      hitPct: cacheHitPct,
-      cacheReadTokens: convCache,
-      totalInputTokens: cacheDenominator
+      latestPct: latestCachePct,
+      sessionPct: sessionCachePct,
+      displayPct: displayCachePct,
+      displayMode: cacheDisplayMode,
+      sessionCachedIn,
+      sessionUncachedIn
     },
     context: {
       usedTokens: contextUsedTokens,
-      limitTokens: contextLimitTokens,
-      fillPct: contextFillPct,
-      model: latestTurn?.model || "",
-      modelLabel: formatModelLabel(latestTurn?.model || "")
+      maxTokens: maxContextTokens,
+      pct: contextPct
     },
-    activeConversationId: activeConvId,
-    scannedFiles: entries.length,
-    updatedAt: new Date(nowMs).toISOString()
-  };
-
-  return {
-    ...summary,
-    compact: formatCompactTelemetry(summary)
-  };
-}
-
-export function formatCompactTelemetry(summary) {
-  const poolPct = Math.round(summary.window5h?.remainingPct ?? 100);
-  const speed = summary.decodeSpeed?.tokPerSec;
-  const cachePct = Number(summary.cache?.hitPct ?? 0).toFixed(1);
-  const ctxPct = Math.round(summary.context?.fillPct ?? 0);
-
-  return {
-    poolLabel: `5h ${poolPct}%`,
-    speedLabel: speed !== null && speed !== undefined ? `${speed.toFixed(1)} tok/s` : "— tok/s",
-    cacheLabel: `Cache ${cachePct}%`,
-    contextLabel: `${ctxPct}%`
+    tokens: {
+      latestIn: latestTurn ? latestTurn.uncachedIn + latestTurn.cachedIn : 0,
+      latestOut: latestTurn ? latestTurn.totalOut : 0,
+      latestThink: latestTurn ? latestTurn.thinkTokens : 0,
+      latestReply: latestTurn ? latestTurn.replyTokens : 0,
+      sessionThinkTokens,
+      sessionReplyTokens,
+      sessionTotalOut
+    },
+    window5h,
+    windowWeekly,
+    quotaGroups: quotaAnchor?.groups || null,
+    showWeeklyInBar
   };
 }
