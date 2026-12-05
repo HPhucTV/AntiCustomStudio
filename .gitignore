@@ -1,0 +1,25 @@
+# OS & Editor
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*.swo
+*~
+.vscode/
+.idea/
+
+# Node.js / Runtime
+node_modules/
+npm-debug.log*
+*.log
+*.tmp
+*.bak
+
+# AntiCustom Studio Runtime Data & Media Caches
+data/
+user_media/
+media_cache/
+backups/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
