@@ -7,6 +7,29 @@ import { formatCountdown, modelTierMultiplier } from "./quota_parser.mjs";
 const FIVE_HOURS_MS = 5 * 60 * 60 * 1000;
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 const MIN_DECODE_STREAMING_SEC = 0.35;
+const MAX_CACHE_ENTRIES = 512;
+const convDbCache = new Map();
+
+export function clearTelemetryCache() {
+  convDbCache.clear();
+}
+
+function getCachedDbTurns(cacheKey) {
+  if (!convDbCache.has(cacheKey)) return null;
+  const val = convDbCache.get(cacheKey);
+  convDbCache.delete(cacheKey);
+  convDbCache.set(cacheKey, val);
+  return val;
+}
+
+function setCachedDbTurns(cacheKey, turns) {
+  if (convDbCache.has(cacheKey)) convDbCache.delete(cacheKey);
+  while (convDbCache.size >= MAX_CACHE_ENTRIES) {
+    const oldestKey = convDbCache.keys().next().value;
+    convDbCache.delete(oldestKey);
+  }
+  convDbCache.set(cacheKey, turns);
+}
 
 export function getDefaultConversationsDir() {
   return path.join(os.homedir(), ".gemini", "antigravity", "conversations");
@@ -165,7 +188,7 @@ export function readConversationDb(dbPath, fallbackMtimeMs = 0) {
   let db = null;
   try {
     db = new DatabaseSync(dbPath, { readOnly: true });
-    db.exec("PRAGMA busy_timeout = 1000;");
+    db.exec("PRAGMA busy_timeout = 150;");
 
     const stepTsMap = new Map();
     const stepRows = db.prepare("SELECT idx, metadata FROM steps ORDER BY idx ASC").all();
@@ -224,13 +247,28 @@ function listConversationDbFiles(conversationsDir) {
     if (!entry.isFile() || !entry.name.endsWith(".db")) continue;
     const convId = entry.name.slice(0, -3);
     const fullPath = path.join(conversationsDir, entry.name);
-    let mtimeMs = 0;
+    let dbMtimeMs = 0;
+    let dbSize = 0;
+    let walMtimeMs = 0;
+    let walSize = 0;
     try {
-      mtimeMs = fs.statSync(fullPath).mtimeMs;
+      const st = fs.statSync(fullPath);
+      dbMtimeMs = Number(st.mtimeMs) || 0;
+      dbSize = Number(st.size) || 0;
     } catch {}
-    files.push({ convId, fullPath, mtimeMs });
+    try {
+      const wst = fs.statSync(`${fullPath}-wal`);
+      walMtimeMs = Number(wst.mtimeMs) || 0;
+      walSize = Number(wst.size) || 0;
+    } catch {}
+    const hasActiveWal = walSize > 0;
+    const effectiveMtimeMs = hasActiveWal ? Math.max(dbMtimeMs, walMtimeMs) : dbMtimeMs;
+    const cacheKey = hasActiveWal
+      ? `${fullPath}|${dbMtimeMs}|${dbSize}|${walMtimeMs}|${walSize}`
+      : `${fullPath}|${dbMtimeMs}|${dbSize}|0|0`;
+    files.push({ convId, fullPath, mtimeMs: dbMtimeMs, effectiveMtimeMs, cacheKey });
   }
-  files.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  files.sort((a, b) => b.effectiveMtimeMs - a.effectiveMtimeMs);
   return files;
 }
 
@@ -336,11 +374,22 @@ export async function collectTelemetry({
   const showWeeklyInBar = tokenPool.showWeeklyInBar === true;
 
   const dbFiles = listConversationDbFiles(conversationsDir);
+  const cutoffMs = nowMs - SEVEN_DAYS_MS - 3_600_000;
+  const selectedFiles = dbFiles.filter((f) => f.convId === activeConvId || f.effectiveMtimeMs >= cutoffMs);
+  if (selectedFiles.length === 0 && dbFiles.length > 0) {
+    selectedFiles.push(dbFiles[0]);
+  }
+
   const allTurns = [];
   const convTurnsMap = new Map();
 
-  for (const file of dbFiles) {
-    const turns = readConversationDb(file.fullPath, file.mtimeMs);
+  for (const file of selectedFiles) {
+    let turns = getCachedDbTurns(file.cacheKey);
+    if (!turns) {
+      await new Promise((r) => setImmediate(r));
+      turns = readConversationDb(file.fullPath, file.effectiveMtimeMs);
+      setCachedDbTurns(file.cacheKey, turns);
+    }
     if (turns.length > 0) {
       convTurnsMap.set(file.convId, turns);
       for (const t of turns) {

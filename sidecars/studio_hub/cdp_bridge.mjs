@@ -135,6 +135,11 @@ export function resolveDevToolsPortCandidates({
 }
 
 function pageRuntimeBootstrap(owner, hash, bindingName, initialState) {
+  try {
+    if (typeof window !== "undefined" && window.self !== window.top) return "child-frame";
+  } catch {
+    return "child-frame";
+  }
   if (globalThis.__acsStudioRuntime?.owner > owner) return "superseded";
   if (globalThis.__acsStudioRuntime?.owner === owner && globalThis.__acsStudioRuntime?.hash === hash) {
     globalThis.__acsStudioRuntime.applyState(initialState);
@@ -361,7 +366,7 @@ function pageRuntimeBootstrap(owner, hash, bindingName, initialState) {
   }
 
   function applyThemeLayer() {
-    if (disposed) return;
+    if (disposed || !document.head || !document.body) return;
     const themeId = state.config?.theme?.id || "prism-aurora";
     document.documentElement.setAttribute("data-acs-theme", themeId);
 
@@ -449,6 +454,7 @@ function pageRuntimeBootstrap(owner, hash, bindingName, initialState) {
     if (disposed) return;
     const footer = findMainFooterLeft();
     const mountParent = footer || document.body;
+    if (!mountParent) return;
     const inlineMode = Boolean(footer);
 
     if (!tokenHost || !tokenHost.isConnected || tokenHost.parentElement !== mountParent) {
@@ -534,7 +540,7 @@ function pageRuntimeBootstrap(owner, hash, bindingName, initialState) {
   }
 
   function openStudioModal() {
-    if (disposed) return false;
+    if (disposed || !document.documentElement) return false;
     if (modalHost && modalHost.isConnected) {
       closeStudioModal();
       return true;
@@ -554,7 +560,7 @@ function pageRuntimeBootstrap(owner, hash, bindingName, initialState) {
           font-family:'Segoe UI',system-ui,sans-serif;color:#ECEFF4;
         }
         .dialog {
-          width:min(1140px,95vw);height:min(740px,88vh);border-radius:16px;overflow:hidden;
+          position:relative;width:min(1140px,95vw);height:min(740px,88vh);border-radius:16px;overflow:hidden;
           background:#0D1119;border:1px solid rgba(96,165,250,0.30);
           box-shadow:0 28px 80px rgba(0,0,0,0.72),0 0 36px rgba(56,189,248,0.14);
           display:flex;flex-direction:column;
@@ -570,7 +576,13 @@ function pageRuntimeBootstrap(owner, hash, bindingName, initialState) {
           border-radius:8px;padding:5px 11px;font-size:12px;cursor:pointer;
         }
         .close-btn:hover { background:rgba(239,68,68,0.20);border-color:rgba(248,113,113,0.45); }
-        iframe { flex:1;width:100%;border:0;background:#090B10; }
+        .frame-wrap { position:relative;flex:1;display:flex;min-height:0; }
+        iframe { flex:1;width:100%;height:100%;border:0;background:#090B10; }
+        .loading-layer {
+          position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;
+          background:rgba(9,11,16,0.92);color:#cbd5e1;font-size:13px;z-index:2;
+        }
+        .loading-layer[hidden] { display:none; }
       </style>
       <div class="backdrop" id="acsBackdrop">
         <div class="dialog" role="dialog" aria-modal="true">
@@ -581,13 +593,40 @@ function pageRuntimeBootstrap(owner, hash, bindingName, initialState) {
             </div>
             <button type="button" class="close-btn" id="acsModalClose">Đóng (Esc)</button>
           </div>
-          ${baseUrl ? `<iframe src="${esc(baseUrl)}/?mode=modal"></iframe>` : `<div style="padding:24px;">Sidecar URL unavailable</div>`}
+          <div class="frame-wrap">
+            ${baseUrl ? `<div class="loading-layer" id="acsModalLoading"><span id="acsModalLoadMsg">Đang kết nối AntiCustom Studio...</span><button type="button" class="close-btn" id="acsModalRetry" hidden>Tải lại</button></div><iframe id="acsModalFrame" src="${esc(baseUrl)}/?mode=modal"></iframe>` : `<div style="padding:24px;">Sidecar URL unavailable</div>`}
+          </div>
         </div>
       </div>`;
     document.documentElement.appendChild(modalHost);
     modalAbortCtrl?.abort();
     modalAbortCtrl = new AbortController();
     const { signal } = modalAbortCtrl;
+    const frame = shadow.getElementById("acsModalFrame");
+    const loadingEl = shadow.getElementById("acsModalLoading");
+    const loadMsg = shadow.getElementById("acsModalLoadMsg");
+    const retryBtn = shadow.getElementById("acsModalRetry");
+    if (frame && loadingEl) {
+      let loadDone = false;
+      const slowTimer = setTimeout(() => {
+        if (!loadDone && !signal.aborted && loadMsg && retryBtn) {
+          loadMsg.textContent = "Sidecar phản hồi chậm. Nhấn Tải lại nếu khung vẫn trống.";
+          retryBtn.hidden = false;
+        }
+      }, 5000);
+      signal.addEventListener("abort", () => clearTimeout(slowTimer), { once: true });
+      frame.addEventListener("load", () => {
+        loadDone = true;
+        clearTimeout(slowTimer);
+        loadingEl.hidden = true;
+      }, { signal });
+      retryBtn?.addEventListener("click", () => {
+        loadDone = false;
+        retryBtn.hidden = true;
+        if (loadMsg) loadMsg.textContent = "Đang kết nối lại AntiCustom Studio...";
+        frame.src = `${baseUrl}/?mode=modal&ts=${Date.now()}`;
+      }, { signal });
+    }
     shadow.getElementById("acsModalClose")?.addEventListener("click", closeStudioModal, { signal });
     shadow.getElementById("acsBackdrop")?.addEventListener("click", (ev) => {
       if (ev.target?.id === "acsBackdrop") closeStudioModal();
@@ -753,6 +792,7 @@ function pageRuntimeBootstrap(owner, hash, bindingName, initialState) {
   }
 
   function applyI18nPass() {
+    if (!document.body) return;
     const enabled = Boolean(state.config?.i18n?.enabled);
     if (!enabled) {
       for (const [node, orig] of originalTexts.entries()) {
@@ -824,7 +864,7 @@ function pageRuntimeBootstrap(owner, hash, bindingName, initialState) {
   }
 
   function applyCustomGreeting() {
-    if (disposed) return;
+    if (disposed || !document.body) return;
     const profile = state.config?.profiles?.[state.config?.activeProfileId] || null;
     const customGreeting = profile?.enableGreetingReplace !== false ? String(profile?.greeting || "").trim() : "";
     if (!customGreeting) {
@@ -851,6 +891,7 @@ function pageRuntimeBootstrap(owner, hash, bindingName, initialState) {
   function applyState(nextState) {
     if (disposed || !nextState) return;
     state = { ...state, ...nextState };
+    ensureObservers();
     applyThemeLayer();
     syncTokenStrip();
     injectSidebarStudioButton();
@@ -893,13 +934,24 @@ function pageRuntimeBootstrap(owner, hash, bindingName, initialState) {
   }
 
   const shellRo = typeof ResizeObserver === "function" ? new ResizeObserver(() => syncShellMetrics()) : null;
-  if (shellRo) {
-    if (document.documentElement) shellRo.observe(document.documentElement);
-    if (document.body) shellRo.observe(document.body);
-  }
   const holeMo = typeof MutationObserver === "function" ? new MutationObserver(() => syncShellMetrics()) : null;
-  if (holeMo && document.body) {
-    holeMo.observe(document.body, { attributes: true, attributeFilter: ["data-has-browser-hole"] });
+  let observersAttached = false;
+  function ensureObservers() {
+    if (observersAttached || disposed || !document.body) return;
+    observersAttached = true;
+    if (shellRo) {
+      if (document.documentElement) shellRo.observe(document.documentElement);
+      shellRo.observe(document.body);
+    }
+    if (holeMo) {
+      holeMo.observe(document.body, { attributes: true, attributeFilter: ["data-has-browser-hole"] });
+    }
+  }
+  ensureObservers();
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", () => {
+      if (!disposed) applyState(state);
+    }, { once: true });
   }
 
   document.addEventListener("visibilitychange", onVisibilityChange);

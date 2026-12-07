@@ -212,4 +212,8 @@ test("createCdpBridge hardens CDP lifecycle, avoids Runtime.enable, deduplicates
     (m) => m.method === "Runtime.evaluate" && String(m.params?.expression || "").includes("dispose()")
   );
   assert.ok(disposeEval);
+
+  const script = buildPageRuntimeScript({ owner: 456, initialState: {} }).code;
+  assert.ok(script.includes("window.self !== window.top"));
+  assert.ok(script.includes("DOMContentLoaded"));
 });

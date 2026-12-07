@@ -122,6 +122,40 @@ export async function startStudioServer({
   const startedAt = Date.now();
   const backupManager = createBackupManager({ dataDir: store.dataDir, store, media });
 
+  let cachedTelemetry = null;
+  let cachedTelemetryAt = 0;
+  let cachedTelemetryKey = "";
+  let telemetryInFlight = null;
+
+  async function getTelemetrySummary({ activeConvId = "", force = false, nowMs = undefined } = {}) {
+    const cfg = store.getConfig();
+    const anchor = store.getActiveQuotaAnchor?.() || null;
+    const key = `${activeConvId}|${cfg.activeProfileId}|${cfg.tokenPool?.cacheDisplayMode}|${cfg.tokenPool?.showWeeklyInBar}|${cfg.tokenPool?.limit5hTokens}|${cfg.tokenPool?.windowResetAtMs}|${anchor?.syncedAtMs || 0}|${anchor?.source || ""}`;
+    const now = Date.now();
+    if (!force && cachedTelemetry && cachedTelemetryKey === key && (now - cachedTelemetryAt) < 2500) {
+      return cachedTelemetry;
+    }
+    if (!force && telemetryInFlight && cachedTelemetryKey === key) {
+      return telemetryInFlight;
+    }
+    cachedTelemetryKey = key;
+    const p = collectTelemetry({
+      conversationsDir,
+      tokenPool: cfg.tokenPool,
+      quotaAnchor: anchor,
+      activeConvId,
+      ...(nowMs !== undefined ? { nowMs } : {})
+    }).then((summary) => {
+      cachedTelemetry = summary;
+      cachedTelemetryAt = Date.now();
+      return summary;
+    }).finally(() => {
+      if (telemetryInFlight === p) telemetryInFlight = null;
+    });
+    telemetryInFlight = p;
+    return p;
+  }
+
   let server = null;
   let sdkHandler = null;
   if (!disableSdk && port !== 0) {
@@ -344,14 +378,8 @@ export async function startStudioServer({
       }
 
       if (req.method === "GET" && pathname === "/api/telemetry/summary") {
-        const cfg = store.getConfig();
         const activeConvId = url.searchParams.get("convId") || cdpBridge?.getActiveConversationId?.() || "";
-        const summary = await collectTelemetry({
-          conversationsDir,
-          tokenPool: cfg.tokenPool,
-          quotaAnchor: store.getActiveQuotaAnchor?.() || null,
-          activeConvId
-        });
+        const summary = await getTelemetrySummary({ activeConvId });
         return sendJson(res, 200, summary);
       }
 
@@ -361,12 +389,7 @@ export async function startStudioServer({
           await store.patchConfig({ tokenPool: { windowResetAtMs: Date.now() } })
         );
         const activeConvId = cdpBridge?.getActiveConversationId?.() || "";
-        const fresh = await collectTelemetry({
-          conversationsDir,
-          tokenPool: updated.tokenPool,
-          quotaAnchor: store.getActiveQuotaAnchor?.() || null,
-          activeConvId
-        });
+        const fresh = await getTelemetrySummary({ activeConvId, force: true });
         broadcast("config:updated", updated);
         await cdpBridge?.pushTelemetry?.(fresh);
         return sendJson(res, 200, { ok: true, config: updated, telemetry: fresh });
@@ -419,13 +442,7 @@ export async function startStudioServer({
 
         const updated = sanitizeConfigForClient(store.getConfig());
         const activeConvId = cdpBridge?.getActiveConversationId?.() || "";
-        const fresh = await collectTelemetry({
-          conversationsDir,
-          tokenPool: updated.tokenPool,
-          quotaAnchor: syncResult.anchor,
-          activeConvId,
-          nowMs
-        });
+        const fresh = await getTelemetrySummary({ activeConvId, force: true, nowMs });
         broadcast("config:updated", updated);
         broadcast("telemetry:updated", fresh);
         await cdpBridge?.pushTelemetry?.(fresh);
@@ -438,13 +455,7 @@ export async function startStudioServer({
         const anchor = await store.resetAccountQuota({ nowMs });
         const updated = sanitizeConfigForClient(store.getConfig());
         const activeConvId = cdpBridge?.getActiveConversationId?.() || "";
-        const fresh = await collectTelemetry({
-          conversationsDir,
-          tokenPool: updated.tokenPool,
-          quotaAnchor: anchor,
-          activeConvId,
-          nowMs
-        });
+        const fresh = await getTelemetrySummary({ activeConvId, force: true, nowMs });
         broadcast("config:updated", updated);
         broadcast("telemetry:updated", fresh);
         await cdpBridge?.pushTelemetry?.(fresh);
@@ -761,11 +772,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const store = await createStore(dataDir);
   const media = await createMediaManager(dataDir);
 
-  let latestTelemetry = await collectTelemetry({
-    conversationsDir,
-    tokenPool: store.getConfig().tokenPool,
-    quotaAnchor: store.getActiveQuotaAnchor()
-  }).catch(() => null);
+  let latestTelemetry = null;
   let activePort = 0;
 
   const cdpBridge = createCdpBridge({
@@ -820,7 +827,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   cdpBridge.startPolling(2500);
 
   let lastTelemetrySig = "";
-  const telemetryTimer = setInterval(async () => {
+  let telemetryTickBusy = false;
+  const refreshTelemetryTick = async () => {
+    if (telemetryTickBusy) return;
+    telemetryTickBusy = true;
     try {
       const activeConvId = (await cdpBridge.refreshActiveConversationId?.()) || cdpBridge.getActiveConversationId?.() || "";
       latestTelemetry = await collectTelemetry({
@@ -836,8 +846,14 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       }
     } catch {
       // Ignore transient telemetry read errors
+    } finally {
+      telemetryTickBusy = false;
     }
-  }, 3000);
+  };
+  setTimeout(() => { void refreshTelemetryTick(); }, 100).unref?.();
+  const telemetryTimer = setInterval(() => {
+    void refreshTelemetryTick();
+  }, 4000);
   telemetryTimer.unref?.();
 
   const shutdown = async () => {

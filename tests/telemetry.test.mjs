@@ -226,3 +226,51 @@ test("evaluateBudgetHook warns via PreInvocation when softGateEnabled and anchor
   await fs.rm(dataDir, { recursive: true, force: true });
   await fs.rm(convDir, { recursive: true, force: true });
 });
+
+test("collectTelemetry skips .db files older than 7 days unless activeConvId, detects -wal updates, and caches repeats", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "acs-cache-tel-"));
+  const now = Date.now();
+  const oldPath = path.join(root, "conv-old.db");
+  const newPath = path.join(root, "conv-new.db");
+
+  createConvDb(oldPath, [
+    { timestampMs: now - 10 * 24 * 3600_000, uncachedIn: 400_000, cachedIn: 0, totalOut: 100_000, streamingSec: 20 }
+  ]);
+  // Backdate OS mtime by 10 days
+  const oldDate = new Date(now - 10 * 24 * 3600_000);
+  await fs.utimes(oldPath, oldDate, oldDate);
+
+  createConvDb(newPath, [
+    { timestampMs: now - 60_000, uncachedIn: 90_000, cachedIn: 0, totalOut: 10_000, streamingSec: 10 }
+  ]);
+
+  const first = await collectTelemetry({
+    conversationsDir: root,
+    tokenPool: { limit5hTokens: 1_000_000 },
+    activeConvId: "conv-new",
+    nowMs: now
+  });
+  assert.equal(first.conversationCount, 2);
+  assert.equal(first.window5h.weightedTokens, 100_000);
+
+  // Cached repeat returns identical data
+  const second = await collectTelemetry({
+    conversationsDir: root,
+    tokenPool: { limit5hTokens: 1_000_000 },
+    activeConvId: "conv-new",
+    nowMs: now
+  });
+  assert.equal(second.window5h.weightedTokens, 100_000);
+
+  // Simulate SQLite -wal file update invalidating cache
+  await fs.writeFile(`${newPath}-wal`, Buffer.from("wal-update"));
+  const third = await collectTelemetry({
+    conversationsDir: root,
+    tokenPool: { limit5hTokens: 1_000_000 },
+    activeConvId: "conv-new",
+    nowMs: now
+  });
+  assert.equal(third.window5h.weightedTokens, 100_000);
+
+  await fs.rm(root, { recursive: true, force: true });
+});
