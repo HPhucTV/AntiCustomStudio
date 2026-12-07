@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { buildAntigravityHostCss } from "./themes.mjs";
+import { buildAntigravityHostCss, listThemes, resolveGalaxyFxMode } from "./themes.mjs";
 
 const BINDING_NAME = "__acsStudioInvoke";
 
@@ -164,6 +164,11 @@ function pageRuntimeBootstrap(owner, hash, bindingName, initialState) {
   let lockAbortCtrl = null;
   let lockCleanup = null;
   let bootShown = false;
+  let galaxyRaf = 0;
+  let galaxyMode = "off";
+  let galaxyStars = [];
+  let galaxyMeteors = [];
+  let lastGalaxyFrame = 0;
   let blurGen = 0;
   let lastBakedKey = "";
   const bakedGlassCache = new Map();
@@ -200,6 +205,126 @@ function pageRuntimeBootstrap(owner, hash, bindingName, initialState) {
     const relB = Math.min(H, Math.round(hTop + hHeight - sTop));
     if (relR <= relL || relB <= relT) return "";
     return `polygon(evenodd, 0 0, ${W}px 0, ${W}px ${H}px, 0 ${H}px, 0 0, ${relL}px ${relT}px, ${relL}px ${relB}px, ${relR}px ${relB}px, ${relR}px ${relT}px, ${relL}px ${relT}px)`;
+  }
+
+  function stopGalaxyCanvas() {
+    if (galaxyRaf) {
+      cancelAnimationFrame(galaxyRaf);
+      galaxyRaf = 0;
+    }
+    const cvs = bgLayerEl?.querySelector?.('[data-acs-role="galaxy-canvas"]');
+    if (cvs) {
+      cvs.style.display = "none";
+      const ctx = cvs.getContext?.("2d");
+      if (ctx) ctx.clearRect(0, 0, cvs.width, cvs.height);
+    }
+    galaxyMode = "off";
+  }
+
+  function syncGalaxyCanvas() {
+    if (disposed || !bgLayerEl) return;
+    const cvs = bgLayerEl.querySelector?.('[data-acs-role="galaxy-canvas"]');
+    if (!cvs) return;
+    const reduced = Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
+    const surfaceMode = state.config?.theme?.surfaceMode || "liquid-glass";
+    const targetMode = (reduced || surfaceMode === "pure-solid") ? "off" : (state.resolvedGalaxyFx || "off");
+    if (targetMode !== "starfield" && targetMode !== "shooting-stars") {
+      stopGalaxyCanvas();
+      return;
+    }
+    galaxyMode = targetMode;
+    cvs.style.display = "block";
+    if (galaxyStars.length === 0) {
+      const palette = Array.isArray(state.starPalette) && state.starPalette.length
+        ? state.starPalette
+        : ["#F8FAFC", "#8D7CEE", "#38BDF8", "#FDE047"];
+      for (let i = 0; i < 72; i++) {
+        galaxyStars.push({
+          x: Math.random(),
+          y: Math.random(),
+          size: (i % 3 === 0) ? 1.8 : 1.1,
+          alpha: 0.25 + Math.random() * 0.65,
+          speed: 0.008 + Math.random() * 0.018,
+          dir: i % 2 === 0 ? 1 : -1,
+          vx: (Math.random() - 0.5) * 0.00018,
+          vy: (Math.random() - 0.5) * 0.00018,
+          color: palette[i % palette.length]
+        });
+      }
+      galaxyMeteors = [
+        { active: false, timer: 60, x: 0.2, y: 0, len: 90, speed: 9, alpha: 1 },
+        { active: false, timer: 180, x: 0.7, y: 0, len: 70, speed: 7.5, alpha: 1 }
+      ];
+    }
+    if (galaxyRaf) return;
+    const tickGalaxy = (ts) => {
+      if (disposed || galaxyMode === "off") {
+        galaxyRaf = 0;
+        return;
+      }
+      if (document.hidden) {
+        galaxyRaf = 0;
+        return;
+      }
+      if (ts - lastGalaxyFrame >= 33) {
+        lastGalaxyFrame = ts;
+        const w = Math.max(1, window.innerWidth || 1280);
+        const h = Math.max(1, window.innerHeight || 720);
+        if (cvs.width !== w) cvs.width = w;
+        if (cvs.height !== h) cvs.height = h;
+        const ctx = cvs.getContext?.("2d");
+        if (ctx) {
+          ctx.clearRect(0, 0, w, h);
+          for (const s of galaxyStars) {
+            s.x = (s.x + s.vx + 1) % 1;
+            s.y = (s.y + s.vy + 1) % 1;
+            s.alpha += s.speed * s.dir;
+            if (s.alpha >= 0.95 || s.alpha <= 0.18) s.dir *= -1;
+            ctx.globalAlpha = Math.max(0.15, Math.min(0.95, s.alpha));
+            ctx.fillStyle = s.color;
+            ctx.fillRect(Math.round(s.x * w), Math.round(s.y * h), s.size, s.size);
+          }
+          if (galaxyMode === "shooting-stars") {
+            const angle = Math.PI / 4;
+            for (const m of galaxyMeteors) {
+              if (!m.active) {
+                m.timer -= 1;
+                if (m.timer <= 0) {
+                  m.active = true;
+                  m.x = Math.random() * w * 0.85;
+                  m.y = Math.random() * h * 0.25;
+                  m.alpha = 1;
+                }
+                continue;
+              }
+              m.x += m.speed * Math.cos(angle);
+              m.y += m.speed * Math.sin(angle);
+              m.alpha -= 0.022;
+              if (m.alpha <= 0 || m.x > w + 100 || m.y > h + 100) {
+                m.active = false;
+                m.timer = 110 + Math.floor(Math.random() * 190);
+                continue;
+              }
+              const tx = m.x - m.len * Math.cos(angle);
+              const ty = m.y - m.len * Math.sin(angle);
+              const grad = ctx.createLinearGradient(m.x, m.y, tx, ty);
+              grad.addColorStop(0, `rgba(248, 250, 252, ${m.alpha.toFixed(2)})`);
+              grad.addColorStop(1, "rgba(141, 124, 238, 0)");
+              ctx.globalAlpha = 1;
+              ctx.strokeStyle = grad;
+              ctx.lineWidth = 1.8;
+              ctx.beginPath();
+              ctx.moveTo(m.x, m.y);
+              ctx.lineTo(tx, ty);
+              ctx.stroke();
+            }
+          }
+          ctx.globalAlpha = 1;
+        }
+      }
+      galaxyRaf = requestAnimationFrame(tickGalaxy);
+    };
+    galaxyRaf = requestAnimationFrame(tickGalaxy);
   }
 
   function releaseVideoDecoder(v) {
@@ -383,6 +508,7 @@ function pageRuntimeBootstrap(owner, hash, bindingName, initialState) {
       bgLayerEl.style.cssText = "position:fixed;inset:0;z-index:0;pointer-events:none;overflow:hidden;";
       bgLayerEl.innerHTML = [
         '<div data-acs-role="media-slot" style="position:absolute;inset:0;"></div>',
+        '<canvas data-acs-role="galaxy-canvas" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;display:none;"></canvas>',
         '<div data-acs-role="codedust" style="position:absolute;inset:0;pointer-events:none;opacity:var(--acs-code-dust-opacity,0.045);background-image:url(\'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%22360%22 height=%22120%22%3E%3Ctext x=%2212%22 y=%2224%22 fill=%22%2394a3b8%22 font-family=%22monospace%22 font-size=%2210%22%3Econst aurora = createNebulaGlass({ blur: 16, fps: 60 });%3C/text%3E%3Ctext x=%2248%22 y=%2258%22 fill=%22%2364748b%22 font-family=%22monospace%22 font-size=%2210%22%3Econversations/*.db -%3E decode_tok_s + cache_hit_pct%3C/text%3E%3Ctext x=%2220%22 y=%2294%22 fill=%22%2394a3b8%22 font-family=%22monospace%22 font-size=%2210%22%3Ewindow5h.remainingPct = 1 - weightedUsed / limit;%3C/text%3E%3C/svg%3E\');"></div>',
         '<div data-acs-role="aurora" style="position:absolute;inset:0;pointer-events:none;opacity:var(--acs-aurora-intensity,0.9);background:radial-gradient(48% 55% at 14% 98%,var(--acs-aurora-left,rgba(217,119,6,0.26)),transparent 72%),radial-gradient(46% 50% at 50% 99%,var(--acs-aurora-center,rgba(20,184,166,0.20)),transparent 72%),radial-gradient(50% 58% at 88% 96%,var(--acs-aurora-right,rgba(124,58,237,0.28)),transparent 72%),radial-gradient(34% 40% at 72% 88%,var(--acs-aurora-magenta,rgba(192,38,211,0.14)),transparent 70%);"></div>'
       ].join("");
@@ -429,6 +555,7 @@ function pageRuntimeBootstrap(owner, hash, bindingName, initialState) {
       syncPrebakedGlass(media.url, blurPx, surfaceMode);
     }
     syncShellMetrics();
+    syncGalaxyCanvas();
   }
 
   function buildRadialSvg(pct) {
@@ -905,9 +1032,11 @@ function pageRuntimeBootstrap(owner, hash, bindingName, initialState) {
   }
 
   function onVisibilityChange() {
-    if (!videoEl) return;
-    if (document.hidden) videoEl.pause();
-    else videoEl.play().catch(() => {});
+    if (videoEl) {
+      if (document.hidden) videoEl.pause();
+      else videoEl.play().catch(() => {});
+    }
+    if (!document.hidden) syncGalaxyCanvas();
   }
 
   function onKeyDown(ev) {
@@ -992,6 +1121,7 @@ function pageRuntimeBootstrap(owner, hash, bindingName, initialState) {
       if (disposed) return;
       disposed = true;
       clearInterval(stripTimer);
+      stopGalaxyCanvas();
       shellRo?.disconnect();
       holeMo?.disconnect();
       document.removeEventListener("visibilitychange", onVisibilityChange);
@@ -1065,9 +1195,12 @@ export function createCdpBridge({
       hasVideoMedia: media?.kind === "video",
       profile: cfg.profiles?.[cfg.activeProfileId] || null
     });
+    const activeTheme = listThemes().find((t) => t.id === cfg.theme?.id);
     return {
       config: cfg,
       hostCss,
+      resolvedGalaxyFx: resolveGalaxyFxMode(cfg.theme || {}),
+      starPalette: activeTheme?.starPalette || ["#F8FAFC", "#8D7CEE", "#38BDF8", "#FDE047"],
       telemetry: getTelemetry ? getTelemetry() : null,
       activeMedia: media,
       glossary: getGlossary ? getGlossary(cfg) : {},

@@ -7,7 +7,7 @@ import crypto from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { createStore, sanitizeConfigForClient } from "./store.mjs";
 import { createMediaManager } from "./media_manager.mjs";
-import { listThemes, listSurfaces, listFonts, buildThemeCss } from "./themes.mjs";
+import { listThemes, listSurfaces, listFonts, listGalaxyFxModes, buildThemeCss } from "./themes.mjs";
 import { collectTelemetry, getDefaultConversationsDir } from "./telemetry.mjs";
 import { parseDurationTextToMs, parseModelSettingsQuotaText } from "./quota_parser.mjs";
 import { hashPin, verifyPin, validatePinFormat } from "./pin_auth.mjs";
@@ -295,6 +295,7 @@ export async function startStudioServer({
           themes: listThemes(),
           surfaces: listSurfaces(),
           fonts: listFonts(),
+          galaxyFxModes: listGalaxyFxModes(),
           lockLayouts: listLockLayouts(),
           fxTypes: listFxTypes(),
           compiledCss: buildThemeCss(cfg.theme)

@@ -216,4 +216,8 @@ test("createCdpBridge hardens CDP lifecycle, avoids Runtime.enable, deduplicates
   const script = buildPageRuntimeScript({ owner: 456, initialState: {} }).code;
   assert.ok(script.includes("window.self !== window.top"));
   assert.ok(script.includes("DOMContentLoaded"));
+  assert.ok(script.includes("galaxy-canvas"));
+  assert.ok(script.includes("syncGalaxyCanvas"));
+  assert.ok(script.includes("prefers-reduced-motion"));
+  assert.ok(!script.includes(":has("));
 });

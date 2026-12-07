@@ -159,7 +159,115 @@ const THEMES = [
     auroraMagenta: "rgba(34, 197, 94, 0.08)",
     prismaticRing: "conic-gradient(from 0deg, #16a34a, #14b8a6, #eab308, #16a34a)",
     defaultFont: "biophilic"
+  },
+  {
+    id: "galaxy-nebula",
+    name: "Galaxy Nebula · Cosmic Starfield",
+    mode: "dark",
+    bg: "#070814",
+    sidebarBg: "#0B1026",
+    titlebarBg: "#090D1F",
+    surface: "rgba(22, 27, 51, 0.72)",
+    composerBg: "rgba(14, 18, 38, 0.80)",
+    composerBorder: "rgba(141, 124, 238, 0.36)",
+    userBubbleBg: "rgba(32, 26, 66, 0.76)",
+    border: "rgba(141, 124, 238, 0.24)",
+    accent: "#8D7CEE",
+    accentStrong: "#C73A8A",
+    text: "#F8FAFC",
+    muted: "#94A3B8",
+    auroraLeft: "rgba(199, 58, 138, 0.30)",
+    auroraCenter: "rgba(56, 189, 248, 0.22)",
+    auroraRight: "rgba(141, 124, 238, 0.32)",
+    auroraMagenta: "rgba(253, 224, 71, 0.14)",
+    prismaticRing: "conic-gradient(from 0deg, #C73A8A, #8D7CEE, #38BDF8, #FDE047, #C73A8A)",
+    defaultFont: "cyberpunk",
+    galaxyPreset: "shooting-stars",
+    starPalette: ["#F8FAFC", "#8D7CEE", "#38BDF8", "#FDE047"]
+  },
+  {
+    id: "andromeda-rose",
+    name: "Andromeda · Rose Nebula",
+    mode: "dark",
+    bg: "#0D0711",
+    sidebarBg: "#160C1D",
+    titlebarBg: "#120A18",
+    surface: "rgba(38, 22, 46, 0.74)",
+    composerBg: "rgba(28, 16, 36, 0.82)",
+    composerBorder: "rgba(226, 82, 114, 0.36)",
+    userBubbleBg: "rgba(62, 24, 48, 0.76)",
+    border: "rgba(207, 62, 93, 0.24)",
+    accent: "#E25272",
+    accentStrong: "#CF3E5D",
+    text: "#FDF2F8",
+    muted: "#D8B4C6",
+    auroraLeft: "rgba(207, 62, 93, 0.30)",
+    auroraCenter: "rgba(168, 85, 247, 0.22)",
+    auroraRight: "rgba(226, 82, 114, 0.28)",
+    auroraMagenta: "rgba(244, 114, 182, 0.18)",
+    prismaticRing: "conic-gradient(from 0deg, #E25272, #CF3E5D, #A855F7, #F472B6, #E25272)",
+    defaultFont: "biophilic",
+    galaxyPreset: "nebula-drift",
+    starPalette: ["#FDF2F8", "#F472B6", "#E25272", "#C084FC"]
+  },
+  {
+    id: "event-horizon",
+    name: "Event Horizon · Black Hole",
+    mode: "dark",
+    bg: "#07080C",
+    sidebarBg: "#0E121B",
+    titlebarBg: "#0B0E16",
+    surface: "rgba(20, 25, 38, 0.78)",
+    composerBg: "rgba(14, 18, 28, 0.86)",
+    composerBorder: "rgba(192, 108, 255, 0.36)",
+    userBubbleBg: "rgba(38, 20, 56, 0.76)",
+    border: "rgba(192, 108, 255, 0.22)",
+    accent: "#C06CFF",
+    accentStrong: "#FF6B35",
+    text: "#F3E8FF",
+    muted: "#9CA3AF",
+    auroraLeft: "rgba(255, 107, 53, 0.28)",
+    auroraCenter: "rgba(157, 23, 77, 0.24)",
+    auroraRight: "rgba(192, 108, 255, 0.30)",
+    auroraMagenta: "rgba(255, 212, 0, 0.14)",
+    prismaticRing: "conic-gradient(from 0deg, #FF6B35, #FFD400, #C06CFF, #9D174D, #FF6B35)",
+    defaultFont: "cyberpunk",
+    galaxyPreset: "starfield",
+    starPalette: ["#F3E8FF", "#C06CFF", "#FF8A3D", "#FFD400"]
+  },
+  {
+    id: "milky-way",
+    name: "Milky Way · Stardust Stream",
+    mode: "dark",
+    bg: "#041426",
+    sidebarBg: "#081F38",
+    titlebarBg: "#06192E",
+    surface: "rgba(13, 50, 87, 0.70)",
+    composerBg: "rgba(9, 36, 66, 0.80)",
+    composerBorder: "rgba(103, 232, 249, 0.34)",
+    userBubbleBg: "rgba(22, 66, 114, 0.74)",
+    border: "rgba(73, 128, 190, 0.28)",
+    accent: "#67E8F9",
+    accentStrong: "#3B82F6",
+    text: "#E9EEFC",
+    muted: "#93C5FD",
+    auroraLeft: "rgba(35, 81, 133, 0.32)",
+    auroraCenter: "rgba(103, 232, 249, 0.22)",
+    auroraRight: "rgba(96, 165, 250, 0.28)",
+    auroraMagenta: "rgba(233, 238, 252, 0.14)",
+    prismaticRing: "conic-gradient(from 0deg, #67E8F9, #60A5FA, #E9EEFC, #3B82F6, #67E8F9)",
+    defaultFont: "biophilic",
+    galaxyPreset: "shooting-stars",
+    starPalette: ["#E9EEFC", "#67E8F9", "#60A5FA", "#BAE6FD"]
   }
+];
+
+const GALAXY_FX_MODES = [
+  { id: "auto", name: "Tự động theo Theme" },
+  { id: "shooting-stars", name: "Sao băng & Tinh vân" },
+  { id: "starfield", name: "Bầu trời sao lấp lánh" },
+  { id: "nebula-drift", name: "Tinh vân trôi (Siêu nhẹ CSS)" },
+  { id: "off", name: "Tắt hiệu ứng động" }
 ];
 
 const SURFACES = [
@@ -189,6 +297,24 @@ export function listSurfaces() {
 
 export function listFonts() {
   return FONTS.map((f) => ({ ...f }));
+}
+
+export function listGalaxyFxModes() {
+  return GALAXY_FX_MODES.map((m) => ({ ...m }));
+}
+
+export function resolveGalaxyFxMode(themeConfig = {}) {
+  if (themeConfig.surfaceMode === "pure-solid" || themeConfig.galaxyFx === "off") {
+    return "off";
+  }
+  if (!themeConfig.galaxyFx || themeConfig.galaxyFx === "auto") {
+    const theme = THEMES.find((t) => t.id === themeConfig.id);
+    return theme?.galaxyPreset || "off";
+  }
+  if (["shooting-stars", "starfield", "nebula-drift"].includes(themeConfig.galaxyFx)) {
+    return themeConfig.galaxyFx;
+  }
+  return "off";
 }
 
 export function sanitizeFontName(name) {
@@ -436,5 +562,21 @@ pre, code, .monaco-editor {
   background-repeat: no-repeat !important;
   pointer-events: none !important;
 }`;
-  })()}`;
+  })()}${resolveGalaxyFxMode(themeConfig) !== "off" ? `
+
+@keyframes acsNebulaDrift {
+  0% { transform: scale(1) translate3d(0, 0, 0); }
+  100% { transform: scale(1.08) translate3d(1.5%, -1.5%, 0); }
+}
+
+[data-anticustom-studio="bg-layer"] [data-acs-role="aurora"] {
+  will-change: transform;
+  animation: acsNebulaDrift 22s ease-in-out infinite alternate;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-anticustom-studio="bg-layer"] [data-acs-role="aurora"] {
+    animation: none !important;
+  }
+}` : ""}`;
 }

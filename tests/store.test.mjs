@@ -28,6 +28,7 @@ test("store initializes defaults with prism-aurora, tokenPool, and U1-U8 profile
   assert.equal(cfg.profiles.U8.avatarSize, 28);
   assert.equal(cfg.profiles.U8.avatarRadius, 50);
   assert.equal(cfg.profiles.U8.enableGreetingReplace, true);
+  assert.equal(cfg.theme.galaxyFx, "auto");
   assert.equal(cfg.theme.prebakedGlass, true);
   assert.equal(cfg.theme.wideTableScroll, true);
   assert.equal(cfg.media.bgPosition, "center 30%");

@@ -17,6 +17,7 @@
       blurPx: 16,
       auroraIntensity: 0.9,
       codeDustOpacity: 0.045,
+      galaxyFx: "auto",
       prebakedGlass: true,
       wideTableScroll: true
     },
@@ -52,6 +53,13 @@
     fonts: [
       { id: "auto", name: "Tự động theo Theme" },
       { id: "native", name: "Hệ thống mặc định" }
+    ],
+    galaxyFxModes: [
+      { id: "auto", name: "Tự động theo Theme" },
+      { id: "shooting-stars", name: "Sao băng & Tinh vân" },
+      { id: "starfield", name: "Bầu trời sao lấp lánh" },
+      { id: "nebula-drift", name: "Tinh vân trôi (Siêu nhẹ CSS)" },
+      { id: "off", name: "Tắt hiệu ứng động" }
     ],
     lockLayouts: [
       { id: "macos-frosted", name: "MacOS Frosted Glass", description: "Kính mờ trung tâm trong suốt" }
@@ -382,11 +390,20 @@
         : '<img class="agy-preview-video" src="' + mediaSrc + '"' + bgPosStyle + ' alt="" />';
     }
 
+    var activeThemeObj = (state.themes || []).find(function (x) { return x.id === state.theme?.id; });
+    var previewFx = (state.theme?.surfaceMode === "pure-solid" || state.theme?.galaxyFx === "off")
+      ? "off"
+      : ((!state.theme?.galaxyFx || state.theme?.galaxyFx === "auto") ? (activeThemeObj?.galaxyPreset || "off") : state.theme.galaxyFx);
+    var galaxyPreviewLayers = previewFx !== "off"
+      ? '<div class="agy-preview-stars"></div>' + (previewFx === "shooting-stars" ? '<div class="agy-preview-meteor"></div>' : "")
+      : "";
+
     return (
       '<div class="agy-preview-frame">' +
         mediaLayer +
+        galaxyPreviewLayers +
         '<div class="agy-preview-codedust"></div>' +
-        '<div class="agy-preview-aurora"></div>' +
+        '<div class="agy-preview-aurora' + (previewFx !== "off" ? " is-animated" : "") + '"></div>' +
         '<div class="agy-mock-titlebar">' +
           "<span>Antigravity &nbsp; Workspace &nbsp; View</span>" +
           '<span class="agy-mock-pill-blue">' + escapeHtml(profile.studioTitle || "AntiCustom Studio") + "</span>" +
@@ -441,7 +458,7 @@
       state.themes.map(function (t) {
         var previewBg = "radial-gradient(50% 70% at 15% 100%," + t.auroraLeft + ",transparent 70%),radial-gradient(55% 75% at 85% 100%," + t.auroraRight + ",transparent 70%)," + t.bg;
         return '<div class="card ' + (state.theme.id === t.id ? "selected" : "") + '">' +
-          '<div class="theme-mini-preview" style="background:' + previewBg + '">' +
+          '<div class="theme-mini-preview' + (t.galaxyPreset ? " is-galaxy" : "") + '" style="background:' + previewBg + '">' +
             '<div class="theme-mini-pill" style="background:' + t.composerBg + ';color:' + t.text + '">' +
               "<span>✦ " + escapeHtml(t.mode.toUpperCase()) + "</span>" +
               '<span style="color:' + t.accent + '">●</span>' +
@@ -452,6 +469,7 @@
             '<span class="swatch" style="background:' + t.accent + '"></span>' +
             '<span class="swatch" style="background:' + t.auroraRight + '"></span>' +
             "<strong>" + escapeHtml(t.name) + "</strong>" +
+            (t.galaxyPreset ? '<span class="galaxy-chip">✦ GALAXY</span>' : "") +
           "</div>" +
           '<button type="button" class="btn" data-theme="' + t.id + '">' + (state.theme.id === t.id ? "Đang áp dụng" : "Áp dụng") + "</button>" +
         "</div>";
@@ -461,6 +479,11 @@
         '<label class="field"><span>Bộ Font chữ (8 packs)</span><select id="fontSelect">' +
         state.fonts.map(function (f) {
           return '<option value="' + f.id + '" ' + (state.theme.fontId === f.id ? "selected" : "") + ">" + escapeHtml(f.name) + "</option>";
+        }).join("") +
+        "</select></label>" +
+        '<label class="field"><span>Hiệu ứng Galaxy Animation</span><select id="galaxyFxSelect">' +
+        (state.galaxyFxModes || DEFAULT_FALLBACK_STATE.galaxyFxModes).map(function (m) {
+          return '<option value="' + m.id + '" ' + ((state.theme.galaxyFx || "auto") === m.id ? "selected" : "") + ">" + escapeHtml(m.name) + "</option>";
         }).join("") +
         "</select></label>" +
         '<label class="field"><span>Độ nhòe kính Blur (' + (state.theme.blurPx ?? 16) + 'px)</span><input type="range" id="blurRange" min="0" max="24" step="1" value="' + (state.theme.blurPx ?? 16) + '" /></label>' +
@@ -484,6 +507,10 @@
     });
     document.getElementById("fontSelect").onchange = async function (e) {
       await api("./api/config", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ theme: { fontId: e.target.value } }) });
+      await refresh();
+    };
+    document.getElementById("galaxyFxSelect").onchange = async function (e) {
+      await api("./api/config", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ theme: { galaxyFx: e.target.value } }) });
       await refresh();
     };
     document.getElementById("blurRange").onchange = async function (e) {

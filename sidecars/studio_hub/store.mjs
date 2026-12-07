@@ -39,6 +39,7 @@ export function createDefaultConfig() {
       codeDustOpacity: 0.045,
       syncTitlebar: true,
       customFontName: "",
+      galaxyFx: "auto",
       prebakedGlass: true,
       wideTableScroll: true
     },

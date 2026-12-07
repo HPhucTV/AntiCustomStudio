@@ -222,7 +222,70 @@ input::placeholder, textarea::placeholder {
 .agy-preview-codedust {
   position: absolute; inset: 0; pointer-events: none;
   opacity: var(--acs-code-dust-opacity);
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='360' height='120'%3E%3Ctext x='12' y='24' fill='%2394a3b8' font-family='monospace' font-size='10'%3Econst aurora = createNebulaGlass({ blur: 16, fps: 60 });%3C/text%3E%3Ctext x='48' y='58' fill='%2364748b' font-family='monospace' font-size='10'%3Etranscript.jsonl -%3E decode_tok_s + cache_hit_pct%3C/text%3E%3Ctext x='20' y='94' fill='%2394a3b8' font-family='monospace' font-size='10'%3Ewindow5h.remainingPct = 1 - weightedUsed / limit;%3C/text%3E%3C/svg%3E");
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='360' height='120'%3E%3Ctext x='12' y='24' fill='%2394a3b8' font-family='monospace' font-size='10'%3Econst aurora = createNebulaGlass({ blur: 16, fps: 60 });%3C/text%3E%3Ctext x='48' y='58' fill='%2364748b' font-family='monospace' font-size='10'%3Econversations/*.db -%3E decode_tok_s + cache_hit_pct%3C/text%3E%3Ctext x='20' y='94' fill='%2394a3b8' font-family='monospace' font-size='10'%3Ewindow5h.remainingPct = 1 - weightedUsed / limit;%3C/text%3E%3C/svg%3E");
+}
+@keyframes acsNebulaDrift {
+  0% { transform: scale(1) translate3d(0, 0, 0); }
+  100% { transform: scale(1.08) translate3d(1.5%, -1.5%, 0); }
+}
+@keyframes acsStarTwinkle {
+  0% { opacity: 0.45; transform: translate3d(0, 0, 0); }
+  100% { opacity: 0.92; transform: translate3d(-4px, 3px, 0); }
+}
+@keyframes acsShootingStar {
+  0% { opacity: 0; transform: translate3d(-40px, -40px, 0) rotate(36deg) scaleX(0.4); }
+  12% { opacity: 0.95; transform: translate3d(60px, 35px, 0) rotate(36deg) scaleX(1); }
+  28% { opacity: 0; transform: translate3d(240px, 160px, 0) rotate(36deg) scaleX(0.7); }
+  100% { opacity: 0; transform: translate3d(240px, 160px, 0) rotate(36deg) scaleX(0.7); }
+}
+.agy-preview-stars {
+  position: absolute; inset: 0; pointer-events: none;
+  background-image:
+    radial-gradient(1.3px 1.3px at 14% 22%, rgba(248, 250, 252, 0.85), transparent 60%),
+    radial-gradient(1.1px 1.1px at 32% 68%, rgba(141, 124, 238, 0.80), transparent 60%),
+    radial-gradient(1.4px 1.4px at 54% 18%, rgba(56, 189, 248, 0.85), transparent 60%),
+    radial-gradient(1.0px 1.0px at 73% 44%, rgba(253, 224, 71, 0.78), transparent 60%),
+    radial-gradient(1.2px 1.2px at 86% 24%, rgba(248, 250, 252, 0.90), transparent 60%),
+    radial-gradient(1.1px 1.1px at 91% 76%, rgba(192, 132, 252, 0.75), transparent 60%);
+  will-change: transform, opacity;
+  animation: acsStarTwinkle 4.5s ease-in-out infinite alternate;
+}
+.agy-preview-meteor {
+  position: absolute; top: 18px; left: 16%; width: 92px; height: 2px;
+  pointer-events: none; border-radius: 999px;
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0), rgba(141, 124, 238, 0.85), #ffffff);
+  will-change: transform, opacity;
+  animation: acsShootingStar 5.2s linear infinite;
+}
+.agy-preview-aurora.is-animated {
+  will-change: transform;
+  animation: acsNebulaDrift 18s ease-in-out infinite alternate;
+}
+.galaxy-chip {
+  display: inline-flex; align-items: center; gap: 4px;
+  font-size: 10px; font-weight: 700; letter-spacing: 0.04em;
+  padding: 2px 7px; border-radius: 999px;
+  background: rgba(141, 124, 238, 0.18);
+  border: 1px solid rgba(141, 124, 238, 0.40);
+  color: #c4b5fd;
+  margin-left: auto;
+}
+.theme-mini-preview.is-galaxy {
+  position: relative;
+  overflow: hidden;
+}
+.theme-mini-preview.is-galaxy::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background-image:
+    radial-gradient(1px 1px at 18% 28%, rgba(255,255,255,0.8), transparent 60%),
+    radial-gradient(1.2px 1.2px at 66% 22%, rgba(103,232,249,0.85), transparent 60%),
+    radial-gradient(1px 1px at 84% 72%, rgba(253,224,71,0.75), transparent 60%);
+  animation: acsStarTwinkle 4s ease-in-out infinite alternate;
+}
+@media (prefers-reduced-motion: reduce) {
+  .agy-preview-stars, .agy-preview-meteor, .agy-preview-aurora.is-animated, .theme-mini-preview.is-galaxy::after {
+    animation: none !important;
+  }
 }
 .agy-preview-aurora {
   position: absolute; inset: 0; pointer-events: none;

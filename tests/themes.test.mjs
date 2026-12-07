@@ -4,17 +4,28 @@ import {
   listThemes,
   listSurfaces,
   listFonts,
+  listGalaxyFxModes,
+  resolveGalaxyFxMode,
   buildThemeCss,
   buildAntigravityHostCss,
   sanitizeCssImageUrl
 } from "../sidecars/studio_hub/themes.mjs";
 
-test("prism-aurora is the first default theme, alongside 7 themes, 3 surfaces, and 8 fonts", () => {
+test("prism-aurora is the first default theme, alongside 11 themes (with 4 Galaxy themes), 3 surfaces, and 8 fonts", () => {
   const themes = listThemes();
-  assert.equal(themes.length, 7);
+  assert.equal(themes.length, 11);
   assert.equal(themes[0].id, "prism-aurora");
+  const ids = themes.map((t) => t.id);
+  assert.ok(ids.includes("galaxy-nebula"));
+  assert.ok(ids.includes("andromeda-rose"));
+  assert.ok(ids.includes("event-horizon"));
+  assert.ok(ids.includes("milky-way"));
   assert.equal(listSurfaces().length, 3);
   assert.equal(listFonts().length, 8);
+  assert.equal(listGalaxyFxModes().length, 5);
+  assert.equal(resolveGalaxyFxMode({ id: "galaxy-nebula", galaxyFx: "auto" }), "shooting-stars");
+  assert.equal(resolveGalaxyFxMode({ id: "galaxy-nebula", galaxyFx: "off" }), "off");
+  assert.equal(resolveGalaxyFxMode({ id: "galaxy-nebula", surfaceMode: "pure-solid", galaxyFx: "auto" }), "off");
 });
 
 test("buildThemeCss emits Prism Aurora nebula variables and avoids global :has()", () => {
@@ -100,4 +111,9 @@ test("sanitizeCssImageUrl and buildAntigravityHostCss handle safe and malicious 
   );
   assert.ok(!maliciousCss.includes('[data-testid="user-message"]::after'));
   assert.ok(!maliciousCss.includes("display:none"));
+
+  const galaxyCss = buildAntigravityHostCss({ id: "galaxy-nebula", galaxyFx: "auto" });
+  assert.ok(galaxyCss.includes("@keyframes acsNebulaDrift"));
+  assert.ok(galaxyCss.includes("prefers-reduced-motion"));
+  assert.ok(!galaxyCss.includes(":has("));
 });
