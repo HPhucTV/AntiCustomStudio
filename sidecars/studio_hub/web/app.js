@@ -7,7 +7,7 @@
   var DEFAULT_FALLBACK_STATE = {
     activeProfileId: "U1",
     profiles: {
-      U1: { id: "U1", studioTitle: "AntiCustom Studio", greeting: "Chào mừng chủ nhân về nhà", operatorId: "#0042" }
+      U1: { id: "U1", studioTitle: "AntiCustom Studio", greeting: "Chào mừng chủ nhân về nhà", operatorId: "#0042", avatarSize: 28, avatarRadius: 50, enableGreetingReplace: true }
     },
     theme: {
       id: "prism-aurora",
@@ -16,7 +16,9 @@
       customFontName: "",
       blurPx: 16,
       auroraIntensity: 0.9,
-      codeDustOpacity: 0.045
+      codeDustOpacity: 0.045,
+      prebakedGlass: true,
+      wideTableScroll: true
     },
     themes: [
       {
@@ -66,7 +68,7 @@
       softGateMode: "warn",
       windowResetAtMs: 0
     },
-    media: { activeId: null, lockScreenId: null },
+    media: { activeId: null, lockScreenId: null, bgPosition: "center 30%" },
     lockScreen: {
       layoutId: "macos-frosted",
       fxType: "neon_rain",
@@ -374,9 +376,10 @@
     var mediaLayer = "";
     if (activeMedia) {
       var mediaSrc = withToken("./media/user/" + encodeURIComponent(activeMedia.filename));
+      var bgPosStyle = ' style="object-position:' + escapeHtml(state.media?.bgPosition || "center 30%") + '"';
       mediaLayer = activeMedia.kind === "video"
-        ? '<video class="agy-preview-video" src="' + mediaSrc + '" autoplay loop muted playsinline></video>'
-        : '<img class="agy-preview-video" src="' + mediaSrc + '" alt="" />';
+        ? '<video class="agy-preview-video" src="' + mediaSrc + '"' + bgPosStyle + ' autoplay loop muted playsinline></video>'
+        : '<img class="agy-preview-video" src="' + mediaSrc + '"' + bgPosStyle + ' alt="" />';
     }
 
     return (
@@ -463,6 +466,8 @@
         '<label class="field"><span>Độ nhòe kính Blur (' + (state.theme.blurPx ?? 16) + 'px)</span><input type="range" id="blurRange" min="0" max="24" step="1" value="' + (state.theme.blurPx ?? 16) + '" /></label>' +
         '<label class="field"><span>Cường độ Aurora Glow (' + Math.round((state.theme.auroraIntensity ?? 0.9) * 100) + '%)</span><input type="range" id="auroraRange" min="0" max="1.5" step="0.05" value="' + (state.theme.auroraIntensity ?? 0.9) + '" /></label>' +
         '<label class="field"><span>Code Dust nền (' + (Math.round((state.theme.codeDustOpacity ?? 0.045) * 1000) / 10) + '%)</span><input type="range" id="dustRange" min="0" max="0.12" step="0.005" value="' + (state.theme.codeDustOpacity ?? 0.045) + '" /></label>' +
+        '<label class="field" style="flex-direction:row;align-items:center;gap:8px;padding-top:18px;"><input type="checkbox" id="prebakedGlassInput" ' + (state.theme.prebakedGlass !== false ? "checked" : "") + ' /><span>Kính mờ Pre-bake 60fps</span></label>' +
+        '<label class="field" style="flex-direction:row;align-items:center;gap:8px;padding-top:18px;"><input type="checkbox" id="wideTableScrollInput" ' + (state.theme.wideTableScroll !== false ? "checked" : "") + ' /><span>Cuộn ngang bảng Markdown rộng</span></label>' +
       "</div>";
 
     container.querySelectorAll("[data-theme]").forEach(function (btn) {
@@ -491,6 +496,14 @@
     };
     document.getElementById("dustRange").onchange = async function (e) {
       await api("./api/config", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ theme: { codeDustOpacity: Number(e.target.value) } }) });
+      await refresh();
+    };
+    document.getElementById("prebakedGlassInput").onchange = async function (e) {
+      await api("./api/config", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ theme: { prebakedGlass: Boolean(e.target.checked) } }) });
+      await refresh();
+    };
+    document.getElementById("wideTableScrollInput").onchange = async function (e) {
+      await api("./api/config", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ theme: { wideTableScroll: Boolean(e.target.checked) } }) });
       await refresh();
     };
     document.getElementById("resetThemeBtn").onclick = async function () {
@@ -645,9 +658,21 @@
   }
 
   function renderMediaView(container) {
+    var currentBgPos = (state.media && state.media.bgPosition) || "center 30%";
+    var bgPosPresets = [
+      { id: "center 30%", label: "Giữa trên 30%" },
+      { id: "center center", label: "Chính giữa" },
+      { id: "center top", label: "Trên cùng" },
+      { id: "center bottom", label: "Dưới cùng" }
+    ];
     container.innerHTML =
       '<div class="section-header"><div><h2>Ảnh nền &amp; Video MP4</h2><span class="muted">HTTP Media Server nội bộ hỗ trợ Range 206 &amp; chống trùng MD5</span></div>' +
       '<label class="btn" style="cursor:pointer;">+ Tải Ảnh / Video MP4<input type="file" id="mediaUpload" accept=".mp4,.webm,.png,.jpg,.jpeg,.webp" style="display:none" /></label></div>' +
+      '<div class="card" style="margin-bottom:14px;"><strong>Vị trí khung ảnh/video (Object Position)</strong><div class="pill-row">' +
+      bgPosPresets.map(function (p) {
+        return '<button type="button" class="pill-btn ' + (currentBgPos === p.id ? "active" : "") + '" data-bgpos="' + escapeHtml(p.id) + '">' + escapeHtml(p.label) + "</button>";
+      }).join("") +
+      "</div></div>" +
       '<div class="card-grid">' +
       (mediaItems.length === 0 ? '<div class="card"><span class="muted">Chưa có tệp media nào. Hãy tải ảnh 2K hoặc video MP4 lên.</span></div>' : "") +
       mediaItems.map(function (m) {
@@ -697,6 +722,12 @@
         await refresh();
       };
     });
+    container.querySelectorAll("[data-bgpos]").forEach(function (b) {
+      b.onclick = async function () {
+        await api("./api/config", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ media: { bgPosition: b.dataset.bgpos } }) });
+        await refresh();
+      };
+    });
     container.querySelectorAll("[data-del]").forEach(function (b) {
       b.onclick = async function () {
         await api("./api/media/" + b.dataset.del, { method: "DELETE" });
@@ -713,6 +744,10 @@
         '<label class="field"><span>Tên Studio (' + escapeHtml(active.id) + ')</span><input type="text" id="profTitle" value="' + escapeHtml(active.studioTitle) + '" /></label>' +
         '<label class="field"><span>Lời chào</span><input type="text" id="profGreeting" value="' + escapeHtml(active.greeting) + '" /></label>' +
         '<label class="field"><span>Mã Operator</span><input type="text" id="profOperator" value="' + escapeHtml(active.operatorId) + '" /></label>' +
+        '<label class="field"><span>URL Avatar User</span><input type="text" id="profAvatarUrl" placeholder="https://... hoặc ./media/user/..." value="' + escapeHtml(active.avatarUrl || "") + '" /></label>' +
+        '<label class="field"><span>Cỡ Avatar (px)</span><input type="number" id="profAvatarSize" min="18" max="48" value="' + escapeHtml(String(active.avatarSize ?? 28)) + '" /></label>' +
+        '<label class="field"><span>Bo góc Avatar (%)</span><input type="number" id="profAvatarRadius" min="0" max="50" value="' + escapeHtml(String(active.avatarRadius ?? 50)) + '" /></label>' +
+        '<label class="field" style="flex-direction:row;align-items:center;gap:8px;padding-top:18px;"><input type="checkbox" id="profGreetingReplace" ' + (active.enableGreetingReplace !== false ? "checked" : "") + ' /><span>Thay lời chào New Chat</span></label>' +
         '<div style="display:flex;align-items:flex-end;"><button type="button" class="btn" id="saveProfBtn">Lưu hồ sơ ' + escapeHtml(active.id) + "</button></div>" +
       "</div>" +
       '<div class="card-grid">' +
@@ -732,7 +767,11 @@
         body: JSON.stringify({
           studioTitle: document.getElementById("profTitle").value,
           greeting: document.getElementById("profGreeting").value,
-          operatorId: document.getElementById("profOperator").value
+          operatorId: document.getElementById("profOperator").value,
+          avatarUrl: document.getElementById("profAvatarUrl").value,
+          avatarSize: Number(document.getElementById("profAvatarSize").value),
+          avatarRadius: Number(document.getElementById("profAvatarRadius").value),
+          enableGreetingReplace: Boolean(document.getElementById("profGreetingReplace").checked)
         })
       });
       await refresh();

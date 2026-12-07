@@ -6,6 +6,51 @@ import { buildAntigravityHostCss } from "./themes.mjs";
 
 const BINDING_NAME = "__acsStudioInvoke";
 
+export const GREETING_RX = /^(?:Hey\s+[^,!.?\n]+,\s*what\s+(?:should|are)\s+we\s+build(?:ing)?\s+today\??|Good\s+to\s+see\s+you,\s*[^.!\n]+[.]\s*What['’]s\s+next\??|What\s+(?:should|are)\s+we\s+build(?:ing)?\s+today\??|Welcome\s+back(?:\b|[,.!\s]).*|Where\s+should\s+we\s+pick\s+up\??|Ready\s+(?:to\s+build|when\s+you\s+are)(?:\b|[,.!\s]).*)$/i;
+
+export function matchesDefaultGreeting(text) {
+  const trimmed = String(text ?? "").trim();
+  if (!trimmed || trimmed.length > 160) return false;
+  return GREETING_RX.test(trimmed);
+}
+
+export function sanitizeBgPosition(pos) {
+  const s = String(pos ?? "").trim().replace(/\s+/g, " ");
+  if (!s) return "center 30%";
+  const token = "(?:left|center|right|top|bottom|-?\\d{1,4}(?:\\.\\d{1,2})?(?:%|px))";
+  const rx = new RegExp(`^${token}(?:\\s+${token})?$`, "i");
+  return rx.test(s) ? s.toLowerCase() : "center 30%";
+}
+
+export function computeHoleClipPath(shellRect, holeRect) {
+  if (!shellRect || !holeRect) return "";
+  const sLeft = Number(shellRect.left ?? shellRect.x ?? 0);
+  const sTop = Number(shellRect.top ?? shellRect.y ?? 0);
+  const sWidth = Number(shellRect.width ?? (shellRect.right !== undefined ? Number(shellRect.right) - sLeft : 0));
+  const sHeight = Number(shellRect.height ?? (shellRect.bottom !== undefined ? Number(shellRect.bottom) - sTop : 0));
+  const hLeft = Number(holeRect.left ?? holeRect.x ?? 0);
+  const hTop = Number(holeRect.top ?? holeRect.y ?? 0);
+  const hWidth = Number(holeRect.width ?? (holeRect.right !== undefined ? Number(holeRect.right) - hLeft : 0));
+  const hHeight = Number(holeRect.height ?? (holeRect.bottom !== undefined ? Number(holeRect.bottom) - hTop : 0));
+  if (
+    !Number.isFinite(sLeft) || !Number.isFinite(sTop) || !Number.isFinite(sWidth) || !Number.isFinite(sHeight)
+    || !Number.isFinite(hLeft) || !Number.isFinite(hTop) || !Number.isFinite(hWidth) || !Number.isFinite(hHeight)
+    || sWidth <= 0 || sHeight <= 0 || hWidth <= 0 || hHeight <= 0
+  ) {
+    return "";
+  }
+  const W = Math.round(sWidth);
+  const H = Math.round(sHeight);
+  const relL = Math.max(0, Math.round(hLeft - sLeft));
+  const relT = Math.max(0, Math.round(hTop - sTop));
+  const relR = Math.min(W, Math.round(hLeft + hWidth - sLeft));
+  const relB = Math.min(H, Math.round(hTop + hHeight - sTop));
+  if (relR <= relL || relB <= relT) {
+    return "";
+  }
+  return `polygon(evenodd, 0 0, ${W}px 0, ${W}px ${H}px, 0 ${H}px, 0 0, ${relL}px ${relT}px, ${relL}px ${relB}px, ${relR}px ${relB}px, ${relR}px ${relT}px, ${relL}px ${relT}px)`;
+}
+
 export function isAntigravityUiTarget(target) {
   if (!target || target.type !== "page" || typeof target.url !== "string") {
     return false;
@@ -100,17 +145,188 @@ function pageRuntimeBootstrap(owner, hash, bindingName, initialState) {
   let state = initialState || {};
   let disposed = false;
   let styleEl = null;
+  let metricsStyleEl = null;
+  let lastMetricsCss = "";
+  let holeClipCss = "";
+  let bakedGlassCss = "";
   let bgLayerEl = null;
   let videoEl = null;
   let imgEl = null;
   let tokenHost = null;
   let modalHost = null;
+  let modalAbortCtrl = null;
   let lockHost = null;
+  let lockAbortCtrl = null;
   let lockCleanup = null;
   let bootShown = false;
+  let blurGen = 0;
+  let lastBakedKey = "";
+  const bakedGlassCache = new Map();
+  const originalGreetings = new Map();
   const originalTexts = new Map();
   const pendingInvokes = new Map();
   let invokeCounter = 1;
+  const greetingRx = /^(?:Hey\s+[^,!.?\n]+,\s*what\s+(?:should|are)\s+we\s+build(?:ing)?\s+today\??|Good\s+to\s+see\s+you,\s*[^.!\n]+[.]\s*What['’]s\s+next\??|What\s+(?:should|are)\s+we\s+build(?:ing)?\s+today\??|Welcome\s+back(?:\b|[,.!\s]).*|Where\s+should\s+we\s+pick\s+up\??|Ready\s+(?:to\s+build|when\s+you\s+are)(?:\b|[,.!\s]).*)$/i;
+
+  function sanitizeBgPos(pos) {
+    const s = String(pos ?? "").trim().replace(/\s+/g, " ");
+    if (!s) return "center 30%";
+    const token = "(?:left|center|right|top|bottom|-?\\d{1,4}(?:\\.\\d{1,2})?(?:%|px))";
+    const rx = new RegExp(`^${token}(?:\\s+${token})?$`, "i");
+    return rx.test(s) ? s.toLowerCase() : "center 30%";
+  }
+
+  function computeHoleClip(shellRect, holeRect) {
+    if (!shellRect || !holeRect) return "";
+    const sLeft = Number(shellRect.left ?? shellRect.x ?? 0);
+    const sTop = Number(shellRect.top ?? shellRect.y ?? 0);
+    const sWidth = Number(shellRect.width ?? 0);
+    const sHeight = Number(shellRect.height ?? 0);
+    const hLeft = Number(holeRect.left ?? holeRect.x ?? 0);
+    const hTop = Number(holeRect.top ?? holeRect.y ?? 0);
+    const hWidth = Number(holeRect.width ?? 0);
+    const hHeight = Number(holeRect.height ?? 0);
+    if (sWidth <= 0 || sHeight <= 0 || hWidth <= 0 || hHeight <= 0) return "";
+    const W = Math.round(sWidth);
+    const H = Math.round(sHeight);
+    const relL = Math.max(0, Math.round(hLeft - sLeft));
+    const relT = Math.max(0, Math.round(hTop - sTop));
+    const relR = Math.min(W, Math.round(hLeft + hWidth - sLeft));
+    const relB = Math.min(H, Math.round(hTop + hHeight - sTop));
+    if (relR <= relL || relB <= relT) return "";
+    return `polygon(evenodd, 0 0, ${W}px 0, ${W}px ${H}px, 0 ${H}px, 0 0, ${relL}px ${relT}px, ${relL}px ${relB}px, ${relR}px ${relB}px, ${relR}px ${relT}px, ${relL}px ${relT}px)`;
+  }
+
+  function releaseVideoDecoder(v) {
+    if (!v) return;
+    try {
+      v.pause();
+      v.style.display = "none";
+      v.removeAttribute("src");
+      v.removeAttribute("poster");
+      v.load();
+      v.remove();
+    } catch {}
+  }
+
+  function flushMetricsStyle() {
+    if (disposed) return;
+    const css = [holeClipCss, bakedGlassCss].filter(Boolean).join("\n");
+    if (css === lastMetricsCss && (!css || metricsStyleEl?.isConnected)) return;
+    lastMetricsCss = css;
+    if (!css) {
+      if (metricsStyleEl) metricsStyleEl.textContent = "";
+      return;
+    }
+    if (!metricsStyleEl || !metricsStyleEl.isConnected) {
+      metricsStyleEl = document.createElement("style");
+      metricsStyleEl.id = "acs-metrics-style";
+      metricsStyleEl.setAttribute("data-anticustom-studio", "metrics-style");
+      document.head?.appendChild(metricsStyleEl);
+    }
+    metricsStyleEl.textContent = css;
+  }
+
+  function applyBakedGlassUrl(key, blobUrl) {
+    lastBakedKey = key;
+    bakedGlassCss = [
+      `:root { --acs-baked-glass-bg: url("${blobUrl}"); }`,
+      `.shrink-0.flex.bg-sidebar, [data-testid="sidebar-split"] > div:first-child .bg-sidebar.h-full, .surface-composer-card {`,
+      `  background-image: var(--acs-baked-glass-bg) !important;`,
+      `  background-size: cover !important;`,
+      `  background-position: center !important;`,
+      `  background-attachment: fixed !important;`,
+      `}`
+    ].join("\n");
+    flushMetricsStyle();
+  }
+
+  function syncPrebakedGlass(wpUrl, blurPx, surfaceMode) {
+    const media = state.activeMedia;
+    if (
+      disposed
+      || media?.kind !== "image"
+      || !wpUrl
+      || state.config?.theme?.prebakedGlass === false
+      || surfaceMode === "pure-solid"
+      || !(blurPx > 0)
+    ) {
+      blurGen++;
+      lastBakedKey = "";
+      bakedGlassCss = "";
+      flushMetricsStyle();
+      return;
+    }
+    const key = `${wpUrl}|${blurPx}`;
+    if (key === lastBakedKey && bakedGlassCss) return;
+    if (bakedGlassCache.has(key)) {
+      const cachedUrl = bakedGlassCache.get(key);
+      bakedGlassCache.delete(key);
+      bakedGlassCache.set(key, cachedUrl);
+      applyBakedGlassUrl(key, cachedUrl);
+      return;
+    }
+    const myGen = ++blurGen;
+    const im = new Image();
+    im.crossOrigin = "anonymous";
+    im.onload = () => {
+      if (disposed || myGen !== blurGen) return;
+      try {
+        const natW = im.naturalWidth || im.width || 0;
+        const natH = im.naturalHeight || im.height || 0;
+        if (!natW || !natH) return;
+        const scale = natW > 960 ? 960 / natW : 1;
+        const w = Math.max(1, Math.round(natW * scale));
+        const h = Math.max(1, Math.round(natH * scale));
+        const canvas = document.createElement("canvas");
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return;
+        ctx.filter = `blur(${Math.max(2, Math.round(blurPx * 0.65))}px)`;
+        ctx.drawImage(im, 0, 0, w, h);
+        canvas.toBlob((blob) => {
+          if (disposed || myGen !== blurGen || !blob) return;
+          const blobUrl = URL.createObjectURL(blob);
+          if (bakedGlassCache.size >= 6) {
+            const oldestKey = bakedGlassCache.keys().next().value;
+            const oldUrl = bakedGlassCache.get(oldestKey);
+            bakedGlassCache.delete(oldestKey);
+            try { URL.revokeObjectURL(oldUrl); } catch {}
+          }
+          bakedGlassCache.set(key, blobUrl);
+          applyBakedGlassUrl(key, blobUrl);
+        }, "image/webp", 0.82);
+      } catch {}
+    };
+    im.src = wpUrl;
+  }
+
+  function syncShellMetrics() {
+    if (disposed) return;
+    const hasHole = document.body?.getAttribute("data-has-browser-hole") === "true";
+    if (!hasHole) {
+      holeClipCss = "";
+      flushMetricsStyle();
+      return;
+    }
+    const candidates = document.querySelectorAll('[data-testid="browser-pane"], [data-side-panel-body], [data-aux-pane-body]');
+    let holeRect = null;
+    for (const el of candidates) {
+      if (el.closest('[data-side-panel-open="false"], [data-aux-pane-open="false"]')) continue;
+      const st = typeof getComputedStyle === "function" ? getComputedStyle(el) : null;
+      if (st && (st.display === "none" || st.visibility === "hidden")) continue;
+      const r = el.getBoundingClientRect();
+      if (r && r.width > 0 && r.height > 0) {
+        holeRect = r;
+        break;
+      }
+    }
+    const shellRect = (bgLayerEl || document.body)?.getBoundingClientRect?.();
+    const clip = holeRect && shellRect ? computeHoleClip(shellRect, holeRect) : "";
+    holeClipCss = clip ? `[data-anticustom-studio="bg-layer"] { clip-path: ${clip}; }` : "";
+    flushMetricsStyle();
+  }
 
   function esc(str) {
     return String(str ?? "")
@@ -162,7 +378,7 @@ function pageRuntimeBootstrap(owner, hash, bindingName, initialState) {
       bgLayerEl.style.cssText = "position:fixed;inset:0;z-index:0;pointer-events:none;overflow:hidden;";
       bgLayerEl.innerHTML = [
         '<div data-acs-role="media-slot" style="position:absolute;inset:0;"></div>',
-        '<div data-acs-role="codedust" style="position:absolute;inset:0;pointer-events:none;opacity:var(--acs-code-dust-opacity,0.045);background-image:url(\'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%22360%22 height=%22120%22%3E%3Ctext x=%2212%22 y=%2224%22 fill=%22%2394a3b8%22 font-family=%22monospace%22 font-size=%2210%22%3Econst aurora = createNebulaGlass({ blur: 16, fps: 60 });%3C/text%3E%3Ctext x=%2248%22 y=%2258%22 fill=%22%2364748b%22 font-family=%22monospace%22 font-size=%2210%22%3Etranscript.jsonl -%3E decode_tok_s + cache_hit_pct%3C/text%3E%3Ctext x=%2220%22 y=%2294%22 fill=%22%2394a3b8%22 font-family=%22monospace%22 font-size=%2210%22%3Ewindow5h.remainingPct = 1 - weightedUsed / limit;%3C/text%3E%3C/svg%3E\');"></div>',
+        '<div data-acs-role="codedust" style="position:absolute;inset:0;pointer-events:none;opacity:var(--acs-code-dust-opacity,0.045);background-image:url(\'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%22360%22 height=%22120%22%3E%3Ctext x=%2212%22 y=%2224%22 fill=%22%2394a3b8%22 font-family=%22monospace%22 font-size=%2210%22%3Econst aurora = createNebulaGlass({ blur: 16, fps: 60 });%3C/text%3E%3Ctext x=%2248%22 y=%2258%22 fill=%22%2364748b%22 font-family=%22monospace%22 font-size=%2210%22%3Econversations/*.db -%3E decode_tok_s + cache_hit_pct%3C/text%3E%3Ctext x=%2220%22 y=%2294%22 fill=%22%2394a3b8%22 font-family=%22monospace%22 font-size=%2210%22%3Ewindow5h.remainingPct = 1 - weightedUsed / limit;%3C/text%3E%3C/svg%3E\');"></div>',
         '<div data-acs-role="aurora" style="position:absolute;inset:0;pointer-events:none;opacity:var(--acs-aurora-intensity,0.9);background:radial-gradient(48% 55% at 14% 98%,var(--acs-aurora-left,rgba(217,119,6,0.26)),transparent 72%),radial-gradient(46% 50% at 50% 99%,var(--acs-aurora-center,rgba(20,184,166,0.20)),transparent 72%),radial-gradient(50% 58% at 88% 96%,var(--acs-aurora-right,rgba(124,58,237,0.28)),transparent 72%),radial-gradient(34% 40% at 72% 88%,var(--acs-aurora-magenta,rgba(192,38,211,0.14)),transparent 70%);"></div>'
       ].join("");
       document.body.prepend(bgLayerEl);
@@ -170,9 +386,14 @@ function pageRuntimeBootstrap(owner, hash, bindingName, initialState) {
 
     const mediaSlot = bgLayerEl.querySelector('[data-acs-role="media-slot"]');
     const media = state.activeMedia;
+    const objPos = sanitizeBgPos(state.config?.media?.bgPosition || "center 30%");
+    const blurPx = Number(state.config?.theme?.blurPx ?? 14);
+    const surfaceMode = state.config?.theme?.surfaceMode || "liquid-glass";
+
     if (!media || !media.url) {
-      if (videoEl) { videoEl.pause(); videoEl.remove(); videoEl = null; }
+      if (videoEl) { releaseVideoDecoder(videoEl); videoEl = null; }
       if (imgEl) { imgEl.remove(); imgEl = null; }
+      syncPrebakedGlass("", blurPx, surfaceMode);
     } else if (media.kind === "video") {
       if (imgEl) { imgEl.remove(); imgEl = null; }
       if (!videoEl || !videoEl.isConnected) {
@@ -185,19 +406,24 @@ function pageRuntimeBootstrap(owner, hash, bindingName, initialState) {
         videoEl.style.cssText = "width:100%;height:100%;object-fit:cover;opacity:0.48;";
         mediaSlot?.appendChild(videoEl);
       }
+      videoEl.style.objectPosition = objPos;
       if (videoEl.src !== media.url) videoEl.src = media.url;
       if (document.hidden) videoEl.pause();
       else videoEl.play().catch(() => {});
+      syncPrebakedGlass("", blurPx, surfaceMode);
     } else {
-      if (videoEl) { videoEl.pause(); videoEl.remove(); videoEl = null; }
+      if (videoEl) { releaseVideoDecoder(videoEl); videoEl = null; }
       if (!imgEl || !imgEl.isConnected) {
         imgEl = document.createElement("img");
         imgEl.setAttribute("data-anticustom-studio", "wallpaper-img");
         imgEl.style.cssText = "width:100%;height:100%;object-fit:cover;opacity:0.48;";
         mediaSlot?.appendChild(imgEl);
       }
+      imgEl.style.objectPosition = objPos;
       if (imgEl.src !== media.url) imgEl.src = media.url;
+      syncPrebakedGlass(media.url, blurPx, surfaceMode);
     }
+    syncShellMetrics();
   }
 
   function buildRadialSvg(pct) {
@@ -301,15 +527,17 @@ function pageRuntimeBootstrap(owner, hash, bindingName, initialState) {
   }
 
   function closeStudioModal() {
+    modalAbortCtrl?.abort();
+    modalAbortCtrl = null;
     modalHost?.remove();
     modalHost = null;
   }
 
   function openStudioModal() {
-    if (disposed) return;
+    if (disposed) return false;
     if (modalHost && modalHost.isConnected) {
       closeStudioModal();
-      return;
+      return true;
     }
     const baseUrl = state.sidecarBaseUrl || "";
     const profile = state.config?.profiles?.[state.config?.activeProfileId] || {};
@@ -357,14 +585,25 @@ function pageRuntimeBootstrap(owner, hash, bindingName, initialState) {
         </div>
       </div>`;
     document.documentElement.appendChild(modalHost);
-    shadow.getElementById("acsModalClose")?.addEventListener("click", closeStudioModal);
+    modalAbortCtrl?.abort();
+    modalAbortCtrl = new AbortController();
+    const { signal } = modalAbortCtrl;
+    shadow.getElementById("acsModalClose")?.addEventListener("click", closeStudioModal, { signal });
     shadow.getElementById("acsBackdrop")?.addEventListener("click", (ev) => {
       if (ev.target?.id === "acsBackdrop") closeStudioModal();
-    });
+    }, { signal });
+    window.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape" && modalHost) {
+        ev.preventDefault();
+        closeStudioModal();
+      }
+    }, { capture: true, signal });
     return true;
   }
 
   function closeLockOverlay() {
+    lockAbortCtrl?.abort();
+    lockAbortCtrl = null;
     if (lockCleanup) {
       lockCleanup();
       lockCleanup = null;
@@ -374,8 +613,10 @@ function pageRuntimeBootstrap(owner, hash, bindingName, initialState) {
   }
 
   function openLockOverlay(mode = "lock") {
-    if (disposed) return;
+    if (disposed || !document.body || !document.documentElement) return false;
     closeLockOverlay();
+    lockAbortCtrl = new AbortController();
+    const { signal } = lockAbortCtrl;
     const lockCfg = state.config?.lockScreen || {};
     const profile = state.config?.profiles?.[state.config?.activeProfileId] || {
       studioTitle: "AntiCustom Studio",
@@ -416,9 +657,15 @@ function pageRuntimeBootstrap(owner, hash, bindingName, initialState) {
           </div>
         </div>`;
       document.documentElement.appendChild(lockHost);
-      shadow.getElementById("acsHudSkip")?.addEventListener("click", closeLockOverlay);
-      shadow.getElementById("acsHudGrant")?.addEventListener("click", closeLockOverlay);
-      return;
+      shadow.getElementById("acsHudSkip")?.addEventListener("click", closeLockOverlay, { signal });
+      shadow.getElementById("acsHudGrant")?.addEventListener("click", closeLockOverlay, { signal });
+      window.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter" || ev.key === " " || ev.key === "Escape") {
+          ev.preventDefault();
+          closeLockOverlay();
+        }
+      }, { capture: true, signal });
+      return Boolean(lockHost?.isConnected);
     }
 
     const hasPin = Boolean(lockCfg.hasPin);
@@ -492,11 +739,17 @@ function pageRuntimeBootstrap(owner, hash, bindingName, initialState) {
         if (errEl) errEl.textContent = "Mã PIN không đúng.";
       }
     };
-    shadow.getElementById("acsUnlockBtn")?.addEventListener("click", tryUnlock);
+    shadow.getElementById("acsUnlockBtn")?.addEventListener("click", tryUnlock, { signal });
     shadow.getElementById("acsPinInput")?.addEventListener("keydown", (ev) => {
       if (ev.key === "Enter") tryUnlock();
-    });
-    return true;
+    }, { signal });
+    window.addEventListener("keydown", (ev) => {
+      if (!hasPin && (ev.key === "Enter" || ev.key === " ")) {
+        ev.preventDefault();
+        tryUnlock();
+      }
+    }, { capture: true, signal });
+    return Boolean(lockHost?.isConnected);
   }
 
   function applyI18nPass() {
@@ -545,15 +798,68 @@ function pageRuntimeBootstrap(owner, hash, bindingName, initialState) {
     return true;
   }
 
+  function injectSidebarStudioButton() {
+    if (disposed || document.getElementById("acs-sidebar-studio-btn")) return;
+    let navContainer = document.querySelector('[data-testid="sidebar-navigation-items"]');
+    if (!navContainer) {
+      for (const sb of document.querySelectorAll(".bg-sidebar")) {
+        for (const sp of sb.querySelectorAll("span")) {
+          if (sp.textContent?.trim() === "Customizations") {
+            navContainer = sp.closest("nav, ul, div")?.parentElement || sb;
+            break;
+          }
+        }
+        if (navContainer) break;
+      }
+    }
+    if (!navContainer) return;
+    const btn = document.createElement("button");
+    btn.id = "acs-sidebar-studio-btn";
+    btn.type = "button";
+    btn.setAttribute("data-anticustom-studio", "sidebar-trigger");
+    btn.textContent = "✦ AntiCustom Studio";
+    btn.style.cssText = "display:flex;align-items:center;gap:8px;width:calc(100% - 16px);margin:4px 8px;padding:6px 10px;border-radius:8px;border:1px solid rgba(96,165,250,0.28);background:rgba(96,165,250,0.10);color:var(--foreground,#ECEFF4);font-size:12px;font-weight:600;cursor:pointer;text-align:left;";
+    btn.addEventListener("click", () => openStudioModal());
+    navContainer.appendChild(btn);
+  }
+
+  function applyCustomGreeting() {
+    if (disposed) return;
+    const profile = state.config?.profiles?.[state.config?.activeProfileId] || null;
+    const customGreeting = profile?.enableGreetingReplace !== false ? String(profile?.greeting || "").trim() : "";
+    if (!customGreeting) {
+      for (const [el, orig] of originalGreetings.entries()) {
+        if (el.isConnected) el.textContent = orig;
+      }
+      originalGreetings.clear();
+      return;
+    }
+    for (const el of document.querySelectorAll('h1, h2, h3, [data-testid*="greeting"]')) {
+      if (el.closest("#acs-token-strip-host, #acs-studio-modal-host, #acs-lock-overlay-host")) continue;
+      if (originalGreetings.has(el)) {
+        if (el.textContent !== customGreeting) el.textContent = customGreeting;
+        continue;
+      }
+      const txt = String(el.textContent || "").trim();
+      if (txt && txt.length <= 160 && greetingRx.test(txt)) {
+        originalGreetings.set(el, el.textContent);
+        el.textContent = customGreeting;
+      }
+    }
+  }
+
   function applyState(nextState) {
     if (disposed || !nextState) return;
     state = { ...state, ...nextState };
     applyThemeLayer();
     syncTokenStrip();
+    injectSidebarStudioButton();
+    applyCustomGreeting();
     applyI18nPass();
     if (!bootShown && state.config?.lockScreen?.showBootHud) {
-      bootShown = true;
-      openLockOverlay("hud");
+      if (openLockOverlay("hud")) {
+        bootShown = true;
+      }
     }
   }
 
@@ -586,11 +892,23 @@ function pageRuntimeBootstrap(owner, hash, bindingName, initialState) {
     invokeSidecar({ action: "syncQuotaDom", rawText: slice }, 5000).catch(() => {});
   }
 
+  const shellRo = typeof ResizeObserver === "function" ? new ResizeObserver(() => syncShellMetrics()) : null;
+  if (shellRo) {
+    if (document.documentElement) shellRo.observe(document.documentElement);
+    if (document.body) shellRo.observe(document.body);
+  }
+  const holeMo = typeof MutationObserver === "function" ? new MutationObserver(() => syncShellMetrics()) : null;
+  if (holeMo && document.body) {
+    holeMo.observe(document.body, { attributes: true, attributeFilter: ["data-has-browser-hole"] });
+  }
+
   document.addEventListener("visibilitychange", onVisibilityChange);
   window.addEventListener("keydown", onKeyDown, true);
   const stripTimer = setInterval(() => {
     if (!disposed) {
       syncTokenStrip();
+      injectSidebarStudioButton();
+      applyCustomGreeting();
       scanVisibleQuotaDom();
     }
   }, 2500);
@@ -622,15 +940,28 @@ function pageRuntimeBootstrap(owner, hash, bindingName, initialState) {
       if (disposed) return;
       disposed = true;
       clearInterval(stripTimer);
+      shellRo?.disconnect();
+      holeMo?.disconnect();
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("keydown", onKeyDown, true);
       closeStudioModal();
       closeLockOverlay();
+      for (const [el, orig] of originalGreetings.entries()) {
+        if (el.isConnected) el.textContent = orig;
+      }
+      originalGreetings.clear();
       for (const [node, orig] of originalTexts.entries()) {
         if (node.isConnected) node.nodeValue = orig;
       }
       originalTexts.clear();
-      if (videoEl) videoEl.pause();
+      if (videoEl) {
+        releaseVideoDecoder(videoEl);
+        videoEl = null;
+      }
+      for (const blobUrl of bakedGlassCache.values()) {
+        try { URL.revokeObjectURL(blobUrl); } catch {}
+      }
+      bakedGlassCache.clear();
       document.documentElement.removeAttribute("data-acs-theme");
       document.querySelectorAll("[data-anticustom-studio]").forEach((el) => el.remove());
       if (globalThis.__acsStudioRuntime === runtimeApi) {
@@ -657,7 +988,9 @@ export function createCdpBridge({
   getMediaInfo = null,
   getGlossary = null,
   onInvoke = null,
-  getSidecarPort = () => 0
+  getSidecarPort = () => 0,
+  webSocketFactory = (url) => new WebSocket(url),
+  fetchImpl = fetch
 } = {}) {
   const owner = Date.now();
   const sockets = new Map();
@@ -675,7 +1008,11 @@ export function createCdpBridge({
     const cfg = getSnapshot ? getSnapshot() : { theme: { id: "prism-aurora" } };
     const media = getMediaInfo ? getMediaInfo(cfg) : null;
     const sidecarPort = getSidecarPort();
-    const hostCss = buildAntigravityHostCss(cfg.theme || {}, { hasMedia: Boolean(media?.url) });
+    const hostCss = buildAntigravityHostCss(cfg.theme || {}, {
+      hasMedia: Boolean(media?.url),
+      hasVideoMedia: media?.kind === "video",
+      profile: cfg.profiles?.[cfg.activeProfileId] || null
+    });
     return {
       config: cfg,
       hostCss,
@@ -718,11 +1055,11 @@ export function createCdpBridge({
   }
 
   async function evaluateOnEntry(entry, expression, timeoutMs = 6000) {
-    if (!entry || !entry.contextId) return undefined;
+    if (!entry || entry.closed) return undefined;
     const res = await sendCommand(
       entry,
       "Runtime.evaluate",
-      { uniqueContextId: entry.contextId, expression, returnByValue: true },
+      { expression, returnByValue: true },
       timeoutMs
     );
     return res?.result?.value;
@@ -738,13 +1075,14 @@ export function createCdpBridge({
       throw new Error("Rejected non-loopback CDP target");
     }
 
-    const ws = new WebSocket(target.webSocketDebuggerUrl);
+    const ws = webSocketFactory(target.webSocketDebuggerUrl);
     const entry = {
       ws,
       pending: new Map(),
       nextId: 1,
-      contextId: null,
-      frameId: null,
+      docScriptId: null,
+      injectedHash: null,
+      lastStateSig: "",
       origin: new URL(target.url).origin,
       closed: false
     };
@@ -766,21 +1104,11 @@ export function createCdpBridge({
     ws.onmessage = (event) => {
       try {
         const msg = JSON.parse(String(event.data));
-        if (msg.method === "Runtime.executionContextCreated") {
-          const ctx = msg.params?.context;
-          if (ctx?.auxData?.isDefault && ctx.auxData.frameId === entry.frameId) {
-            entry.contextId = ctx.origin === entry.origin ? ctx.uniqueId : null;
-          }
-        } else if (
-          msg.method === "Runtime.executionContextsCleared"
-          || (msg.method === "Runtime.executionContextDestroyed" && msg.params?.executionContextUniqueId === entry.contextId)
-        ) {
-          entry.contextId = null;
-        } else if (msg.method === "Runtime.bindingCalled" && msg.params?.name === BINDING_NAME) {
+        if (msg.method === "Runtime.bindingCalled" && msg.params?.name === BINDING_NAME) {
           Promise.resolve()
             .then(() => onInvoke?.(JSON.parse(msg.params.payload || "{}")))
             .then((reply) => {
-              if (reply && entry.contextId) {
+              if (reply && !entry.closed) {
                 const payload = JSON.parse(msg.params.payload || "{}");
                 if (payload.replyId) {
                   void evaluateOnEntry(
@@ -805,14 +1133,36 @@ export function createCdpBridge({
     ws.onclose = () => retireSocket(target.id, entry);
 
     sockets.set(target.id, entry);
-    const tree = await sendCommand(entry, "Page.getFrameTree", {});
-    entry.frameId = tree?.frameTree?.frame?.id || null;
-    if (!entry.frameId || !(await sendCommand(entry, "Runtime.enable", {}))) {
-      retireSocket(target.id, entry);
-      return null;
-    }
+    await sendCommand(entry, "Page.enable", {});
+    await sendCommand(entry, "Page.setBypassCSP", { enabled: true });
     await sendCommand(entry, "Runtime.addBinding", { name: BINDING_NAME });
     return entry;
+  }
+
+  async function syncTargetBundle(entry, bundle, initialState) {
+    if (!entry || entry.closed) return { ok: false, changed: false };
+    const stateSig = crypto.createHash("sha1").update(JSON.stringify(initialState)).digest("hex").slice(0, 16);
+    if (entry.injectedHash !== bundle.hash) {
+      if (entry.docScriptId) {
+        await sendCommand(entry, "Page.removeScriptToEvaluateOnNewDocument", { identifier: entry.docScriptId });
+        entry.docScriptId = null;
+      }
+      const added = await sendCommand(entry, "Page.addScriptToEvaluateOnNewDocument", { source: bundle.code });
+      entry.docScriptId = added?.identifier || null;
+      const installed = await evaluateOnEntry(entry, bundle.code);
+      if (installed) {
+        entry.injectedHash = bundle.hash;
+        entry.lastStateSig = stateSig;
+        return { ok: true, changed: true };
+      }
+      return { ok: false, changed: false };
+    }
+    if (entry.lastStateSig !== stateSig) {
+      await evaluateOnEntry(entry, `globalThis.__acsStudioRuntime?.applyState(${JSON.stringify(initialState)})`);
+      entry.lastStateSig = stateSig;
+      return { ok: true, changed: true };
+    }
+    return { ok: true, changed: false };
   }
 
   async function attachIfAvailable() {
@@ -834,7 +1184,7 @@ export function createCdpBridge({
       let activePort = 0;
       for (const candidatePort of portsToTry) {
         try {
-          const res = await fetch(`http://127.0.0.1:${candidatePort}/json/list`, {
+          const res = await fetchImpl(`http://127.0.0.1:${candidatePort}/json/list`, {
             signal: AbortSignal.timeout(2500),
             redirect: "error"
           });
@@ -869,12 +1219,14 @@ export function createCdpBridge({
       for (const target of foundTargets) {
         try {
           const entry = sockets.get(target.id) || (await connectTarget(target, activePort));
-          if (!entry || !entry.contextId) continue;
-          const installed = await evaluateOnEntry(entry, bundle.code);
-          if (installed) {
+          if (!entry || entry.closed) continue;
+          const synced = await syncTargetBundle(entry, bundle, initialState);
+          if (synced.ok) {
             attached++;
-            const cid = await evaluateOnEntry(entry, "globalThis.__acsStudioRuntime?.readConversationId() || ''");
-            if (typeof cid === "string" && cid) activeConvId = cid;
+            if (synced.changed) {
+              const cid = await evaluateOnEntry(entry, "globalThis.__acsStudioRuntime?.readConversationId() || ''");
+              if (typeof cid === "string" && cid) activeConvId = cid;
+            }
           }
         } catch (err) {
           lastError = err?.message || "Attach error";
@@ -895,7 +1247,7 @@ export function createCdpBridge({
     const payload = { ...buildInitialState(), ...extra };
     let pushed = 0;
     for (const entry of sockets.values()) {
-      if (!entry.contextId) continue;
+      if (entry.closed) continue;
       const ok = await evaluateOnEntry(
         entry,
         `globalThis.__acsStudioRuntime?.applyState(${JSON.stringify(payload)})`
@@ -924,7 +1276,7 @@ export function createCdpBridge({
     },
     async refreshActiveConversationId() {
       for (const entry of sockets.values()) {
-        if (!entry.contextId) continue;
+        if (entry.closed) continue;
         const cid = await evaluateOnEntry(entry, "globalThis.__acsStudioRuntime?.readConversationId() || ''");
         if (typeof cid === "string" && cid) {
           activeConvId = cid;
@@ -950,7 +1302,7 @@ export function createCdpBridge({
     },
     async openStudioModal() {
       for (const entry of sockets.values()) {
-        if (!entry.contextId) continue;
+        if (entry.closed) continue;
         const ok = await evaluateOnEntry(entry, "globalThis.__acsStudioRuntime?.openStudioModal()");
         if (ok !== undefined) return true;
       }
@@ -958,7 +1310,7 @@ export function createCdpBridge({
     },
     async triggerLock(mode = "lock") {
       for (const entry of sockets.values()) {
-        if (!entry.contextId) continue;
+        if (entry.closed) continue;
         const ok = await evaluateOnEntry(
           entry,
           `globalThis.__acsStudioRuntime?.openLockOverlay(${JSON.stringify(mode)})`
@@ -969,7 +1321,7 @@ export function createCdpBridge({
     },
     async insertPrompt(text) {
       for (const entry of sockets.values()) {
-        if (!entry.contextId) continue;
+        if (entry.closed) continue;
         const ok = await evaluateOnEntry(
           entry,
           `globalThis.__acsStudioRuntime?.insertPrompt(${JSON.stringify(String(text || ""))})`
@@ -987,6 +1339,10 @@ export function createCdpBridge({
       await Promise.all(
         [...sockets.entries()].map(async ([id, entry]) => {
           try {
+            if (entry.docScriptId) {
+              await sendCommand(entry, "Page.removeScriptToEvaluateOnNewDocument", { identifier: entry.docScriptId });
+              entry.docScriptId = null;
+            }
             await evaluateOnEntry(entry, "globalThis.__acsStudioRuntime?.dispose()");
           } finally {
             retireSocket(id, entry);

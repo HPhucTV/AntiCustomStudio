@@ -14,6 +14,9 @@ export function createDefaultConfig() {
       greeting: "Chào mừng chủ nhân về nhà",
       operatorId: id === "U1" ? "#0042" : `#00${id.slice(1)}0`,
       avatarUrl: "",
+      avatarSize: 28,
+      avatarRadius: 50,
+      enableGreetingReplace: true,
       themeId: "prism-aurora",
       surfaceMode: "liquid-glass",
       fontId: "auto",
@@ -35,14 +38,17 @@ export function createDefaultConfig() {
       auroraIntensity: 0.9,
       codeDustOpacity: 0.045,
       syncTitlebar: true,
-      customFontName: ""
+      customFontName: "",
+      prebakedGlass: true,
+      wideTableScroll: true
     },
     media: {
       activeId: null,
       lockScreenId: null,
       playlistIds: [],
       playlistIntervalSec: 300,
-      pauseWhenHidden: true
+      pauseWhenHidden: true,
+      bgPosition: "center 30%"
     },
     tokenPool: {
       limit5hTokens: 50000000,

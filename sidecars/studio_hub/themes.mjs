@@ -195,6 +195,20 @@ export function sanitizeFontName(name) {
   return String(name || "").replace(/[^a-zA-Z0-9 _-]/g, "").trim().slice(0, 64);
 }
 
+export function sanitizeCssImageUrl(url) {
+  const raw = String(url || "").trim();
+  if (!raw) return "";
+  if (/['"()\r\n\\]/.test(raw)) return "";
+  if (/^data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+$/i.test(raw)) {
+    return raw;
+  }
+  if (raw.includes(";")) return "";
+  if (/^(https:\/\/[^\s]+|http:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?(?:\/[^\s]*)?|blob:[^\s]+)$/i.test(raw)) {
+    return raw;
+  }
+  return "";
+}
+
 export function buildThemeCss(themeConfig = {}) {
   const theme = THEMES.find((t) => t.id === themeConfig.id) || THEMES[0];
   const surface = SURFACES.find((s) => s.id === themeConfig.surfaceMode) || SURFACES[0];
@@ -239,7 +253,10 @@ export function buildThemeCss(themeConfig = {}) {
 }`;
 }
 
-export function buildAntigravityHostCss(themeConfig = {}, { hasMedia = false } = {}) {
+export function buildAntigravityHostCss(
+  themeConfig = {},
+  { hasMedia = false, hasVideoMedia = false, profile = null } = {}
+) {
   const theme = THEMES.find((t) => t.id === themeConfig.id) || THEMES[0];
   const surface = SURFACES.find((s) => s.id === themeConfig.surfaceMode) || SURFACES[0];
   const resolvedFontId = themeConfig.fontId === "auto" ? theme.defaultFont : themeConfig.fontId;
@@ -255,7 +272,8 @@ export function buildAntigravityHostCss(themeConfig = {}, { hasMedia = false } =
   const blurPx = isSolid
     ? 0
     : Math.min(24, Math.max(0, Number(themeConfig.blurPx ?? 16) * surface.blurMultiplier));
-  const blurRule = isSolid ? "none" : `blur(${blurPx.toFixed(1)}px) saturate(165%)`;
+  const usePrebakedGlass = themeConfig.prebakedGlass !== false && hasMedia && !hasVideoMedia && !isSolid && blurPx > 0;
+  const blurRule = (isSolid || usePrebakedGlass) ? "none" : `blur(${blurPx.toFixed(1)}px) saturate(165%)`;
   const shellBg = hasMedia ? "transparent" : theme.bg;
   const sidebarBg = isSolid
     ? theme.sidebarBg
@@ -382,5 +400,41 @@ body[data-agy-theme] .agy-inset-shell,
 
 pre, code, .monaco-editor {
   font-family: 'JetBrains Mono', 'Cascadia Code', ui-monospace, SFMono-Regular, Consolas, monospace;
+}${themeConfig.wideTableScroll !== false ? `
+
+.agy-shell [data-testid="agent-response"] .md-table-wrap,
+.agy-shell [data-testid="agent-response"] table {
+  display: block !important;
+  max-width: 100% !important;
+  overflow-x: auto !important;
+  overflow-y: hidden !important;
+  scrollbar-width: auto !important;
+}` : ""}${(() => {
+    const safeAvatar = sanitizeCssImageUrl(profile?.avatarUrl);
+    if (!safeAvatar) return "";
+    const avSize = Math.max(18, Math.min(48, Number(profile?.avatarSize) || 28));
+    const rawRadius = Number(profile?.avatarRadius ?? 50);
+    const avRadius = Math.max(0, Math.min(50, Number.isFinite(rawRadius) ? rawRadius : 50));
+    return `
+
+.agy-shell [data-testid="user-message"] {
+  position: relative !important;
+  padding-right: ${avSize + 10}px !important;
+}
+
+.agy-shell [data-testid="user-message"]::after {
+  content: "" !important;
+  position: absolute !important;
+  top: 8px !important;
+  right: 8px !important;
+  width: ${avSize}px !important;
+  height: ${avSize}px !important;
+  border-radius: ${avRadius}% !important;
+  background-image: url("${safeAvatar}") !important;
+  background-size: cover !important;
+  background-position: center !important;
+  background-repeat: no-repeat !important;
+  pointer-events: none !important;
 }`;
+  })()}`;
 }

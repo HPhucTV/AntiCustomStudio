@@ -22,6 +22,15 @@ test("store initializes defaults with prism-aurora, tokenPool, and U1-U8 profile
   assert.equal(cfg.tokenPool.softGateEnabled, false);
   assert.equal(Object.keys(cfg.profiles).length, 8);
   assert.equal(cfg.profiles.U1.themeId, "prism-aurora");
+  assert.equal(cfg.profiles.U1.avatarSize, 28);
+  assert.equal(cfg.profiles.U1.avatarRadius, 50);
+  assert.equal(cfg.profiles.U1.enableGreetingReplace, true);
+  assert.equal(cfg.profiles.U8.avatarSize, 28);
+  assert.equal(cfg.profiles.U8.avatarRadius, 50);
+  assert.equal(cfg.profiles.U8.enableGreetingReplace, true);
+  assert.equal(cfg.theme.prebakedGlass, true);
+  assert.equal(cfg.theme.wideTableScroll, true);
+  assert.equal(cfg.media.bgPosition, "center 30%");
 
   const updated = await store.patchConfig({
     theme: { id: "cyber-neon", opacity: 0.72 },
